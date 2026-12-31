@@ -12,3 +12,4 @@ requests>=2.31
 google-auth>=2.20
 reportlab>=4.0         # PDF medical reports
 edge-tts>=7.0          # read-aloud voices for Hindi, Tamil, Telugu and Kannada (English uses the offline Windows voice)
+gunicorn>=22.0         # production web server (Railway / Linux hosting)

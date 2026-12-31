@@ -2,6 +2,7 @@
 speech engine (which can stall silently on some PCs).
 
 English  -> the Windows voices installed on this computer (System.Speech, offline; nothing leaves the machine).
+            On a non-Windows server (e.g. Railway) English uses the online en-IN voice through edge-tts.
 Hindi, Tamil, Telugu, Kannada -> Microsoft's online neural voices through the edge-tts package (the same voices
 Edge's own "Online (Natural)" voices use). Only the answer text is sent: no name, no record, no account.
 
@@ -18,6 +19,7 @@ from flask import current_app
 
 ONLINE_VOICES = {"hi": "hi-IN-SwaraNeural", "ta": "ta-IN-PallaviNeural", "te": "te-IN-ShrutiNeural",
                  "kn": "kn-IN-SapnaNeural"}
+ONLINE_ENGLISH = "en-IN-NeerjaNeural"   # English on a non-Windows server
 OFFLINE_VOICES = ("Microsoft Zira Desktop", "Microsoft David Desktop")   # tried in order; any installed English voice after
 MAX_CHARS = 5000
 TIMEOUT = 45
@@ -117,6 +119,9 @@ def audio_for(text, lang):
         raise SpeechError("There is nothing to read aloud.")
     if lang in ONLINE_VOICES:
         voice, ext, mime = ONLINE_VOICES[lang], "mp3", "audio/mpeg"
+    elif not sys.platform.startswith("win"):
+        # Linux hosting (e.g. Railway) has no Windows voices: English uses the online Indian-English voice instead
+        voice, ext, mime = ONLINE_ENGLISH, "mp3", "audio/mpeg"
     else:
         voice, ext, mime = "offline-en", "wav", "audio/wav"
     key = hashlib.sha256(f"{voice}\n{text}".encode("utf-8")).hexdigest()[:40]
