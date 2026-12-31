@@ -1,0 +1,192 @@
+{# Tracking result of one check-in photo: state, closure review, specific failure reasons, manual
+   correction on the stored photo, limitations and analysis history.
+   Needs: scan (main photo), tracking (ScanAssessment or None), back (URL to return to). #}
+{% from "_ui.html" import icon %}
+{% set clinician = current_user.role != 'patient' %}
+{% set found = (scan.area_cm2 or 0) > 0 %}
+{% if tracking %}
+<section class="card trk" id="tracking" data-state="{{ tracking.state }}">
+  <div class="card-head">
+    <div class="card-title"><span class="t-ic {{ 'amber' if tracking.state == 'inconclusive' else '' }}">{{ icon('activity') }}</span>
+      <div><h2>Tracking result</h2><p>What this photo shows compared with earlier photos of the same wound</p></div></div>
+    <div class="trk-chips">
+      <span class="trk-state trk-{{ tracking.state }}">{{ tracking.label }}</span>
+      {% if tracking.manual %}<span class="pill warning" title="{{ tracking.source_label }}">Manually corrected</span>
+      {% elif tracking.source == 'reanalysis' %}<span class="pill">Re-analysed</span>{% endif %}
+    </div>
+  </div>
+
+  {% if tracking.state == 'possible-closure' or tracking.closure_status %}
+  <div class="trk-closure {{ 'confirmed' if tracking.closure_status == 'confirmed' else 'rejected' if tracking.closure_status == 'not-confirmed' else '' }}" role="status">
+    {% if tracking.closure_status == 'confirmed' %}
+      <h3>{{ icon('check') }}Wound closure confirmed by a clinician</h3>
+      <p>Confirmed by {{ tracking.closure_reviewer_name or 'a clinician' }} on {{ tracking.closure_reviewed_at|datefmt('%d %b %Y') }}.
+        {% if tracking.closure_comment %}<br><q>{{ tracking.closure_comment }}</q>{% endif %}</p>
+      <p class="small muted">The photo analysis suggested possible closure; the confirmation is the clinician's assessment. Keep following your care team's advice.</p>
+    {% elif tracking.closure_status == 'not-confirmed' %}
+      <h3>{{ icon('alert') }}Clinician did not confirm closure</h3>
+      <p>Reviewed by {{ tracking.closure_reviewer_name or 'a clinician' }} on {{ tracking.closure_reviewed_at|datefmt('%d %b %Y') }}.
+        {% if tracking.closure_comment %}<br><q>{{ tracking.closure_comment }}</q>{% endif %}</p>
+    {% else %}
+      <h3>{{ icon('eye') }}Possible Wound Closure Detected</h3>
+      <p>No identifiable open wound was found at the previous wound location. This may indicate wound closure, but it requires clinical confirmation.</p>
+      <p class="small"><span class="pill warning">AI-suggested</span> Not confirmed by a clinician. This is not a diagnosis and does not mean the wound has fully recovered.</p>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% if clinician and tracking.state in ('possible-closure', 'inconclusive') and not found %}
+  <form class="trk-review" method="post" action="{{ url_for('main.scan_closure', scan_id=scan.id) }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ back }}">
+    <label for="closureComment">Clinical review of closure</label>
+    <textarea id="closureComment" name="comment" rows="2" maxlength="1000" placeholder="Examination findings (optional)">{{ tracking.closure_comment or '' }}</textarea>
+    <div class="trk-review-actions">
+      <button class="btn primary small" name="decision" value="confirmed">{{ icon('check') }}Confirm closure</button>
+      <button class="btn small" name="decision" value="not-confirmed">Not closed / not confirmed</button>
+    </div>
+  </form>
+  {% endif %}
+
+  {% if not found %}
+  <div class="trk-why">
+    <h3>Why no measurement was taken</h3>
+    {% if tracking.reasons %}
+    <ul class="trk-reasons">
+      {% for r in tracking.reasons %}
+      <li class="trk-{{ r.severity }}"><b>{{ r.title }}</b><span>{{ r.detail }}</span>{% if r.action %}<em>{{ r.action }}</em>{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="small muted">No wound outline passed validation in this photo.</p>{% endif %}
+    <p class="small muted">No size was recorded from this photo: a photo without a reliable outline is not counted as 0 cm² and is not treated as a healed wound.</p>
+  </div>
+  {% endif %}
+
+  {% if compare %}{% set pv = compare.prev %}
+  <div class="trk-cmp">
+    <h3>Compared with your previous photo <small class="muted">({{ pv.taken_at|datefmt('%d %b %Y') }}, {{ compare.days }} day{{ 's' if compare.days != 1 }} earlier)</small></h3>
+    <ul class="hp-msgs">{% for m in compare.messages %}<li class="hp-msg {{ m.tone }}">{{ icon({'measured': 'ruler', 'visual': 'eye', 'unavailable': 'info', 'closure': 'check'}[m.kind]) }}<span>{{ m.text }}</span></li>{% endfor %}</ul>
+    <div class="trk-cmp-grid">
+      <figure><img src="{{ url_for('main.scan_file', scan_id=pv.id, kind='overlay') }}" alt="Previous photo with its wound outline" loading="lazy"><figcaption>Previous · {{ pv.taken_at|datefmt('%d %b') }}</figcaption></figure>
+      <figure><img src="{{ url_for('main.scan_file', scan_id=scan.id, kind='overlay') }}" alt="This photo with its wound outline" loading="lazy"><figcaption>This photo · {{ scan.taken_at|datefmt('%d %b') }}</figcaption></figure>
+    </div>
+    {% if compare.size %}{% set sz = compare.size %}
+    <p class="trk-size {{ 'good-t' if sz.diff < 0 else 'bad-t' if sz.diff > 0 }}"><b>Measured area {{ 'decreased' if sz.diff < 0 else 'increased' if sz.diff > 0 else 'did not change' }}</b>
+      from {{ sz.prev|num(2) }} cm² to {{ sz.now|num(2) }} cm²{% if sz.diff != 0 %} ({{ '%+.1f'|format(sz.pct) }}%){% endif %}.
+      <small class="muted">Both photos have a confirmed scale. A measured change is an observation, not a clinical assessment of healing.</small></p>
+    {% endif %}
+    {% if compare.tissue %}
+    <table class="trk-table trk-tissue">
+      <thead><tr><th>Colour estimate</th><th>Previous</th><th>This photo</th><th>Change</th></tr></thead>
+      <tbody>{% for t in compare.tissue %}<tr><td>{{ t.label }}</td><td>{{ t.prev|num(0) }}%</td><td>{{ t.now|num(0) }}%</td><td>{{ '%+.0f'|format(t.diff) }} points</td></tr>{% endfor %}</tbody>
+    </table>
+    <p class="small muted">Tissue shares are estimated from colour and are affected by lighting; they have not been checked by a clinician.</p>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% if tracking.notes %}
+  <ul class="trk-notes">{% for n in tracking.notes %}<li>{{ n }}</li>{% endfor %}</ul>
+  {% endif %}
+</section>
+{% endif %}
+
+{% if not scan.parent_id %}
+{# Patients: the scale tools stay folded away unless a size is already confirmed (they rarely need them). #}
+{% set fold_scale = not clinician and not scan.calibrated %}
+<{{ 'details' if fold_scale else 'section' }} class="card scale-card{{ ' fold' if fold_scale }}" id="scale" data-scale data-detect-url="{{ url_for('main.scan_reference', scan_id=scan.id) }}">
+  {% if fold_scale %}<summary class="fold-sum"><span class="t-ic">{{ icon('ruler') }}</span><span><b>Add a ruler scale</b><small>Optional · only if a real ruler or measuring sticker is in this photo</small></span></summary>{% endif %}
+  <div class="card-head">
+    <div class="card-title"><span class="t-ic">{{ icon('ruler') }}</span>
+      <div><h2>Physical measurement</h2><p>Size in cm² needs a confirmed ruler or calibration-sticker scale on this photo</p></div></div>
+    <span class="pill {{ 'good' if scan.calibrated else 'neutral-pill' }}">{{ scan.scale_label }}</span>
+  </div>
+  {% if scan.calibrated %}
+    <div class="scale-state">
+      {% if scan.has_measurement %}<b>{{ scan.area_cm2|num(2) }} cm²</b>{% if scan.length_cm %}<span class="muted">{{ scan.length_cm|num(1) }} × {{ scan.width_cm|num(1) }} cm</span>{% endif %}
+      {% else %}<span class="hp-na">No measurement yet: the wound outline on this photo is not validated</span>{% endif %}
+    </div>
+    <p class="small muted">Scale {{ scan.px_per_cm|num(1) }} px/cm · {{ scan.scale_label }}{% if scan.scale_confirmed_at %}, {{ scan.scale_confirmed_at|datefmt('%d %b %Y, %H:%M') }}{% endif %}. The visual analysis (outline, tissue colours) is separate and does not depend on the scale.</p>
+    <form method="post" action="{{ url_for('main.scan_scale', scan_id=scan.id) }}" onsubmit="return confirm('Remove the confirmed scale? The outline is kept; the cm² measurement will no longer be shown.')">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ back }}#scale">
+      <input type="hidden" name="action" value="clear">
+      <button class="btn ghost small">Remove scale</button>
+    </form>
+  {% else %}
+    <p><span class="hp-na">Physical measurement unavailable – no verified scale detected.</span>{% if found %} The wound outline is still shown and used for visual comparison.{% endif %}</p>
+    <p class="small muted">If a ruler or calibration sticker is visible in this photo, it can be detected or marked here. Nothing is calculated until you check the line and confirm it. Photos without a ruler can't be given a size afterwards; place one beside the wound next time.</p>
+    <form method="post" action="{{ url_for('main.scan_scale', scan_id=scan.id) }}" data-scale-form>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ back }}#scale">
+      <input type="hidden" name="x1"><input type="hidden" name="y1"><input type="hidden" name="x2"><input type="hidden" name="y2">
+      <input type="hidden" name="source" value="manual-ruler">
+      <div class="trk-fix-actions"><button type="button" class="btn small" data-scale-detect>{{ icon('crosshair') }}Detect ruler or sticker</button>
+        <span class="small muted" data-scale-status>Or drag a line along the ruler on the photo below.</span></div>
+      <div class="ref-panel" data-scale-note hidden></div>
+      <div class="trk-canvas" data-scale-stage>
+        <img src="{{ url_for('main.scan_file', scan_id=scan.id, kind='image') }}" alt="The stored photo: drag along the ruler to mark a known length" draggable="false">
+        <canvas aria-hidden="true"></canvas>
+      </div>
+      <div class="scale-len"><span>The line covers</span>
+        {% for cm in [1, 2, 5, 10] %}<button type="button" class="chip{{ ' active' if cm == 1 }}" data-scale-cm="{{ cm }}">{{ cm }} cm</button>{% endfor %}
+        <label class="small">or <input type="number" name="cm" value="1" min="0.1" max="30" step="0.1" data-scale-cm-input> cm</label></div>
+      <label class="check small"><input type="checkbox" name="confirmed" value="1" data-scale-ok> I checked that the line starts and ends on the matching marks of the ruler or sticker</label>
+      <div class="trk-fix-actions"><button class="btn primary" type="submit" data-scale-submit disabled>{{ icon('ruler') }}Confirm scale and measure</button>
+        <button class="btn" type="button" data-scale-clear>Clear line</button></div>
+    </form>
+  {% endif %}
+</{{ 'details' if fold_scale else 'section' }}>
+{% endif %}
+
+{# Patients: outline tools folded away when the wound was found; open straight away when it wasn't. #}
+{% set fold_fix = not clinician %}
+<{{ 'details' if fold_fix else 'section' }} class="card trk-fix{{ ' fold' if fold_fix }}" id="correct" data-correct{{ ' open' if fold_fix and not found }}>
+  {% if fold_fix %}<summary class="fold-sum"><span class="t-ic">{{ icon('crosshair') }}</span><span><b>{{ 'Review or edit the outline' if found else 'Show us where the wound is' }}</b><small>{{ "Only needed if the line doesn't follow the wound's edge" if found else 'Draw a box around the wound on this photo and we will look again' }}</small></span></summary>{% endif %}
+  <div class="card-head">
+    <div class="card-title"><span class="t-ic">{{ icon('crosshair') }}</span>
+      <div><h2>{{ 'Manual correction needed' if not found else 'Correct the outline' }}</h2>
+        <p>{{ 'Mark the wound on this same photo, so it can be analysed again.' if not found else 'If the outline is wrong, mark the wound on this photo.' }}</p></div></div>
+  </div>
+  <form method="post" action="{{ url_for('main.scan_correct', scan_id=scan.id) }}" data-correct-form>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ back }}">
+    <input type="hidden" name="mode" value="box" data-correct-mode>
+    <input type="hidden" name="roi_x"><input type="hidden" name="roi_y"><input type="hidden" name="roi_w"><input type="hidden" name="roi_h">
+    <input type="hidden" name="points">
+    <div class="seg trk-modes" role="tablist" aria-label="Correction tool">
+      <button type="button" class="seg-btn active" data-tool="box" role="tab" aria-selected="true">Draw a box · AI finds the edge</button>
+      <button type="button" class="seg-btn" data-tool="trace" role="tab" aria-selected="false">Trace the edge yourself</button>
+    </div>
+    <div class="trk-canvas" data-correct-stage>
+      <img src="{{ url_for('main.scan_file', scan_id=scan.id, kind='image') }}" alt="The stored photo: drag to mark the wound" draggable="false">
+      <canvas aria-hidden="true"></canvas>
+    </div>
+    <p class="small muted" data-correct-hint>Drag a snug box around the scab or open area itself, with only a thin margin of skin. The box only shows where to look: the AI then has to find the wound edge inside it, and nothing changes if it can't find it reliably. The original photo is kept unchanged.</p>
+    <div class="trk-fix-actions">
+      <button class="btn primary" type="submit" data-correct-submit disabled>{{ icon('crosshair') }}{{ 'Draw a box on this photo' if not found else 'Recalculate from my box' }}</button>
+      <button class="btn" type="button" data-correct-clear>Clear</button>
+      <button class="btn ghost" type="submit" data-rerun formnovalidate title="Run the current automatic analysis again on this photo">Re-run automatic analysis</button>
+    </div>
+    <p class="small muted">A box result is saved only if the outline passes validation and stays the same when the box is drawn a little larger. A traced outline is saved as your own outline, labelled “traced by hand”, not as an AI detection. Either way the result is labelled as manually corrected, a size in cm² still needs a confirmed scale, and the previous result stays in the history below.{% if not found %} You can also <a href="{{ url_for('portal.upload', wound=scan.wound_id) if not clinician else url_for('main.new_scan', wound_id=scan.wound_id) }}">upload a new photo</a>.{% endif %}</p>
+  </form>
+</{{ 'details' if fold_fix else 'section' }}>
+
+{% if scan.history %}
+<details class="card trk-history">
+  <summary><span class="t-ic">{{ icon('clock') }}</span> Analysis history <span class="muted">({{ scan.history|length + 1 }} results)</span></summary>
+  <table class="trk-table">
+    <thead><tr><th>Result</th><th>How</th><th>Outline</th><th>Area</th><th>Confidence</th></tr></thead>
+    <tbody>
+      <tr class="current"><td>Current{% if tracking and tracking.corrected_at %}<br><small>{{ tracking.corrected_at|datefmt('%d %b %Y, %H:%M') }}</small>{% endif %}</td>
+        <td>{{ tracking.source_label if tracking else 'Automatic analysis' }}</td>
+        <td>{{ 'Validated' if found else (scan.method|review_message or 'Not validated') }}</td>
+        <td>{% if found and scan.calibrated %}{{ scan.area_cm2|num(2) }} cm²{% elif found %}Not calibrated{% else %}—{% endif %}</td>
+        <td>{% if scan.confidence is not none %}{{ (scan.confidence * 100)|num(0) }}%{% else %}—{% endif %}</td></tr>
+      {% for h in scan.history|reverse %}
+      <tr><td>{{ h.analysed_at|datefmt('%d %b %Y, %H:%M') if h.analysed_at else '—' }}<br><small>replaced {{ h.created_at|datefmt('%d %b %Y') }}</small></td>
+        <td>{{ h.kind_label }}</td>
+        <td>{{ 'Validated' if h.area_cm2 else (h.method|review_message or 'Not validated') }}</td>
+        <td>{% if h.area_cm2 and h.calibrated %}{{ h.area_cm2|num(2) }} cm²{% elif h.area_cm2 %}Not calibrated{% else %}—{% endif %}</td>
+        <td>{% if h.confidence is not none %}{{ (h.confidence * 100)|num(0) }}%{% else %}—{% endif %}</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</details>
+{% endif %}

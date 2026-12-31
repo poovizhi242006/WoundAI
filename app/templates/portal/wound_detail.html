@@ -1,0 +1,266 @@
+{% extends "portal/base.html" %}
+{% block title %}{{ wound.label }}{% endblock %}
+{% block content %}
+{% from "_ui.html" import icon, empty_state %}
+{% from "portal/_photo_menu.html" import photo_menu, delete_dialog, wound_delete_dialog %}
+{% set wid = 'W-%04d'|format(wound.id) %}
+{% macro photo(scan, kind, alt) -%}
+<span class="ph-frame" data-photo>
+  <img src="{{ url_for('main.scan_file', scan_id=scan.id, kind=kind) }}" alt="{{ alt }}" loading="lazy" onerror="this.parentNode.classList.add('ph-missing')">
+  <span class="ph-missing-txt">{{ icon('camera') }}Photo unavailable</span>
+</span>
+{%- endmacro %}
+{% macro area_or_reason(s) -%}
+  {%- if s.calibrated and (s.area_cm2 or 0) > 0 -%}<b>{{ s.area_cm2|num(2) }}</b> cm²
+  {%- elif (s.area_cm2 or 0) <= 0 -%}<span class="mw-na" title="{{ s.method|review_message or '' }}">{{ 'Needs correction' if s.method|review_message else 'Wound not found' }}</span>
+  {%- else -%}<span class="mw-na" title="No ruler line was drawn on this photo, so its scale is estimated">Not reliable · no ruler</span>{%- endif -%}
+{%- endmacro %}
+<div class="mw mwd">
+<header class="p-head">
+  <div>
+    <a class="crumb" href="{{ url_for('portal.wounds') }}">← My Wounds</a>
+    <p class="eyebrow">{{ wid }}</p>
+    <h1 class="mwd-title">{{ wound.label }} <span class="mw-status {{ 'on' if wound.status == 'active' else 'off' }}">{{ 'Active' if wound.status == 'active' else 'Closed' }}</span></h1>
+    <p class="muted">{{ wound.location or 'Location not set' }} · {{ wound.etiology or 'Type not recorded' }}</p>
+  </div>
+  <div class="p-head-actions">
+    {% if latest %}<a class="btn" href="{{ url_for('main.report', wound_id=wound.id) }}" target="_blank" rel="noopener">{{ icon('report') }}Report</a>{% endif %}
+    <a class="btn" href="{{ url_for('portal.timeline', wound=wound.id) }}">{{ icon('chart') }}Healing progress</a>
+    <a class="btn" href="{{ url_for('portal.treatments', wound=wound.id) }}">{{ icon('pill') }}Treatment</a>
+    <a class="btn primary" href="{{ url_for('portal.upload', wound=wound.id) }}">{{ icon('upload') }}Upload new photo</a>
+  </div>
+</header>
+
+{# ------------------------------------------------------------ summary #}
+<section class="mw-stats" aria-label="Record summary">
+  <div class="mw-stat"><span class="mw-stat-ic">{{ icon('calendar') }}</span><div><span>Check-ins</span><b>{{ scans|length }}</b></div></div>
+  <div class="mw-stat"><span class="mw-stat-ic">{{ icon('camera') }}</span><div><span>Photographs</span><b>{{ photos|length }}</b></div></div>
+  <div class="mw-stat"><span class="mw-stat-ic">{{ icon('ruler') }}</span><div><span>Calibrated measurements</span><b>{{ valid|length }}</b></div></div>
+  <div class="mw-stat"><span class="mw-stat-ic">{{ icon('area') }}</span><div><span>Latest recorded area</span>
+    {% if valid %}<b>{{ valid[-1].area_cm2|num(2) }}<small class="fact-unit"> cm²</small></b><small class="fact-sub">{{ valid[-1].taken_at|datefmt }}</small>
+    {% else %}<b class="muted-num">—</b><small class="fact-sub">No calibrated measurement</small>{% endif %}</div></div>
+</section>
+
+<div class="mwd-grid">
+  {# ------------------------------------------------------------ A. wound information #}
+  <section class="card mwd-info">
+    <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('id') }}</span><div><h2>Wound information</h2><p>As registered</p></div></div></div>
+    <div class="mwd-info-body">
+      <dl class="mwd-dl">
+        <div><dt>Wound ID</dt><dd>{{ wid }}</dd></div>
+        <div><dt>Location</dt><dd>{{ wound.location or 'Not set' }}</dd></div>
+        <div><dt>Wound type</dt><dd>{{ wound.etiology or 'Not recorded' }}</dd></div>
+        <div><dt>Onset date</dt><dd>{{ wound.onset_date|datefmt if wound.onset_date else 'Not recorded' }}</dd></div>
+        <div><dt>Registered</dt><dd>{{ wound.created_at|datefmt }}</dd></div>
+        <div><dt>Last updated</dt><dd>{{ updated|datefmt }}</dd></div>
+        <div class="wide"><dt>Initial description</dt><dd>{% if baseline and baseline.notes %}{{ baseline.notes }} <small class="muted">(note with the first photo)</small>{% else %}<span class="mw-na">No description recorded</span>{% endif %}</dd></div>
+      </dl>
+      <figure class="mwd-baseline">
+        {% if baseline %}
+        <button type="button" class="mwd-thumb" data-lightbox="{{ url_for('main.scan_file', scan_id=baseline.id, kind='image') }}" data-caption="Baseline photo · {{ baseline.taken_at|datefmt('%d %b %Y, %H:%M') }}">
+          {{ photo(baseline, 'image', 'Baseline photo of ' ~ wound.label) }}</button>
+        <figcaption><b>Baseline photo</b>{{ baseline.taken_at|datefmt }}</figcaption>
+        {% else %}
+        <div class="mwd-thumb none">{{ icon('camera') }}<span>No baseline photo yet</span></div>
+        <figcaption><a href="{{ url_for('portal.upload', wound=wound.id) }}">Upload the first photo</a></figcaption>
+        {% endif %}
+      </figure>
+    </div>
+    <form class="mwd-status" method="post" action="{{ url_for('portal.wound_status', wound_id=wound.id) }}"
+          onsubmit="return confirm({{ ('Close this wound record? Its photos, measurements and treatment history are kept, and you can reopen it at any time.' if wound.status == 'active' else 'Reopen this wound record?')|tojson }})">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="status" value="{{ 'healed' if wound.status == 'active' else 'active' }}">
+      <span class="small muted">{{ 'Wound has closed? Close the record. Nothing is deleted.' if wound.status == 'active' else 'This record is closed. Its history is kept.' }}</span>
+      <span class="mwd-status-btns">
+        <button class="btn ghost small">{{ icon('archive') }}{{ 'Close record' if wound.status == 'active' else 'Reopen record' }}</button>
+        <button type="button" class="btn ghost small danger-t" data-delete-wound="{{ url_for('portal.wound_delete', wound_id=wound.id) }}"
+                data-caption="{{ wid }} · {{ wound.label }}"
+                data-note="{% if photos or wound.treatments %}This also deletes {{ photos|length }} photo{{ 's' if photos|length != 1 }}{% if wound.treatments %} and {{ wound.treatments|length }} treatment entr{{ 'ies' if wound.treatments|length != 1 else 'y' }}{% endif %}, with their measurements and analysis.{% endif %}">{{ icon('trash') }}Delete wound</button>
+      </span>
+    </form>
+  </section>
+
+  {# ------------------------------------------------------------ B. initial vs latest measurement #}
+  <section class="card mwd-iv">
+    <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('compare') }}</span><div><h2>Initial vs latest</h2><p>Ruler-calibrated measurements only</p></div></div></div>
+    {% if first_v %}
+    <div class="mwd-iv-row">
+      <div class="mwd-iv-cell"><span>Initial · {{ first_v.taken_at|datefmt }}</span><b>{{ first_v.area_cm2|num(2) }}<small> cm²</small></b></div>
+      <span class="mwd-iv-arrow">{{ icon('arrow-right') }}</span>
+      <div class="mwd-iv-cell"><span>Latest · {{ last_v.taken_at|datefmt }}</span><b>{{ last_v.area_cm2|num(2) }}<small> cm²</small></b></div>
+    </div>
+    {% set mx = [first_v.area_cm2, last_v.area_cm2]|max %}
+    <div class="mwd-bars" aria-hidden="true">
+      <div><span>Initial</span><i style="width: {{ (first_v.area_cm2 / mx * 100)|round(1) }}%"></i></div>
+      <div><span>Latest</span><i class="latest" style="width: {{ (last_v.area_cm2 / mx * 100)|round(1) }}%"></i></div>
+    </div>
+    <p class="mwd-iv-diff">Recorded area {{ 'decreased' if delta.cm2 < 0 else 'increased' if delta.cm2 > 0 else 'did not change' }}{% if delta.cm2 != 0 %} by <b>{{ delta.cm2|abs|num(2) }} cm²</b> ({{ delta.pct|abs|num(1) }}%){% endif %} over {{ delta.days }} day{{ 's' if delta.days != 1 }}.</p>
+    <p class="small muted">A change in measured area is one observation, not proof of healing. Discuss your progress with your care team.</p>
+    {% elif valid|length == 1 %}
+    {{ empty_state('ruler', 'One calibrated measurement so far', 'A comparison needs at least two photos with a ruler line drawn. Add your next check-in with a ruler beside the wound.', url_for('portal.upload', wound=wound.id), 'Upload photo', compact=True) }}
+    {% else %}
+    {{ empty_state('ruler', 'No calibrated measurements yet', 'Area is only shown for photos where a ruler line was drawn, so sizes are reliable. Upload a photo with a ruler beside the wound.', url_for('portal.upload', wound=wound.id), 'Upload photo', compact=True) }}
+    {% endif %}
+  </section>
+</div>
+
+{# ------------------------------------------------------------ area trend #}
+<section class="card">
+  <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('chart') }}</span><div><h2>Wound area trend</h2><p>At a glance · ruler-calibrated photos only</p></div></div>
+    <a class="link-more" href="{{ url_for('portal.timeline', wound=wound.id) }}#graph">Full graph in Healing Progress{{ icon('chevron-right') }}</a></div>
+  {% if trend %}
+  <div class="spark" id="mwdChart" aria-label="Small line of recorded wound area by date"></div>
+  <script type="application/json" id="mwdTrend">{{ trend|tojson }}</script>
+  {% if valid|length < scans|length %}<p class="small muted chart-note">{{ scans|length - valid|length }} check-in{{ 's are' if scans|length - valid|length != 1 else ' is' }} not plotted because no ruler line was drawn or the wound wasn't found. Missing points are left out, never filled in.</p>{% endif %}
+  {% else %}
+  {{ empty_state('chart', 'Not enough calibrated measurements for a trend', 'The trend appears once at least two photos have a ruler line drawn. Photos without a ruler are not plotted, because their scale is an estimate.', url_for('portal.upload', wound=wound.id), 'Upload photo', compact=True) }}
+  {% endif %}
+</section>
+
+{# ------------------------------------------------------------ C. photo comparison #}
+<section class="card compare-card">
+  <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('image-plus') }}</span><div><h2>Photograph comparison</h2><p>First and latest photos of this wound, unedited · drag the slider or tap a photo to enlarge</p></div></div></div>
+  {% if scans|length > 1 %}{% set p0, p1 = baseline, latest %}
+  <div class="mwd-cmp">
+    <div class="compare" style="--pos: 50%">
+      <img src="{{ url_for('main.scan_file', scan_id=p1.id, kind='image') }}" alt="Latest photo" onerror="this.closest('.compare').classList.add('ph-missing')">
+      <img class="compare-top" src="{{ url_for('main.scan_file', scan_id=p0.id, kind='image') }}" alt="First photo">
+      <span class="compare-tag left">First</span>
+      <span class="compare-tag right">Latest</span>
+      <span class="compare-handle" aria-hidden="true"></span>
+      <input type="range" min="0" max="100" value="50" aria-label="Comparison slider">
+    </div>
+    <div class="pair">
+      {% for sc, label in [(p0, 'First'), (p1, 'Latest')] %}
+      <button type="button" class="pair-item" data-lightbox="{{ url_for('main.scan_file', scan_id=sc.id, kind='image') }}" data-caption="{{ label }} photo · {{ sc.taken_at|datefmt('%d %b %Y, %H:%M') }}">
+        {{ photo(sc, 'image', label ~ ' photo') }}
+        <span class="pair-cap"><b>{{ label }}</b>{{ sc.taken_at|datefmt('%d %b %Y, %H:%M') }}</span>
+      </button>
+      {% endfor %}
+    </div>
+  </div>
+  {% else %}
+  {{ empty_state('compare', 'Comparison needs two photos', 'Your first photo is the baseline. After your next check-in, both photos appear here side by side.', url_for('portal.upload', wound=wound.id), 'Upload photo', compact=True) }}
+  {% endif %}
+</section>
+
+{# ------------------------------------------------------------ B/D. photograph history & timeline #}
+<section class="card">
+  <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('camera') }}</span><div><h2>Photograph timeline</h2><p>Every photo of this wound, oldest to newest</p></div></div>
+    {% if photos %}<span class="mw-count">{{ photos|length }} photo{{ 's' if photos|length != 1 }}</span>{% endif %}</div>
+  {% if photos %}
+  <ol class="mwd-film">
+    {% for p in photos %}{% set main = p.parent_id is none %}{% set is_latest = main and latest and p.id == latest.id %}
+    <li class="{{ 'latest' if is_latest }}">
+      <button type="button" class="mwd-film-img" data-lightbox="{{ url_for('main.scan_file', scan_id=p.id, kind='image') }}" data-caption="{{ wound.label }} · {{ p.taken_at|datefmt('%d %b %Y, %H:%M') }}{{ '' if main else ' · extra view' }}">
+        {{ photo(p, 'crop' if main else 'image', 'Photo from ' ~ p.taken_at|datefmt) }}
+        {% if is_latest %}<span class="mwd-tag">Latest</span>{% elif loop.first %}<span class="mwd-tag base">Baseline</span>{% endif %}
+      </button>
+      {{ photo_menu(p, wound.label ~ ' · ' ~ p.taken_at|datefmt('%d %b %Y, %H:%M') ~ ('' if main else ' · extra view'),
+                    'The next photo from this check-in will become its main photo.' if main and p.views else '') }}
+      <div class="mwd-film-cap">
+        <b>{{ p.taken_at|datefmt }}</b><small>{{ p.taken_at|datefmt('%H:%M') }}</small>
+        {% if not main %}<span class="pill neutral-pill">Extra view</span>
+        {% elif (p.area_cm2 or 0) > 0 %}<span class="pill good">Analysed</span>
+        {% else %}<span class="pill warning">{{ 'Needs correction' if p.method|review_message else 'Wound not found' }}</span>{% endif %}
+        {% if p.ai_analysis %}<span class="badge ai">AI</span>{% endif %}
+        <a class="link-more" href="{{ url_for('portal.scan', scan_id=p.parent_id or p.id) }}">Details{{ icon('chevron-right') }}</a>
+      </div>
+    </li>
+    {% endfor %}
+  </ol>
+  {% else %}
+  {{ empty_state('camera', 'No photographs yet', 'Upload the first photo of this wound. It becomes the baseline for every later check-in.', url_for('portal.upload', wound=wound.id), 'Upload first photo', compact=True) }}
+  {% endif %}
+</section>
+
+{# ------------------------------------------------------------ C. measurement history #}
+<section class="card">
+  <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('history') }}</span><div><h2>Measurement history</h2><p>Every check-in, newest first</p></div></div></div>
+  {% if scans %}
+  <div class="table-wrap">
+    <table class="hist-table">
+      <thead><tr><th>Date</th><th>Recorded area</th><th>Length × width</th><th>Scale</th><th>Source</th><th></th></tr></thead>
+      <tbody>
+      {% for s in scans|reverse %}{% set ok = s.calibrated and (s.area_cm2 or 0) > 0 %}
+        <tr>
+          <td><span class="hist-when"><img src="{{ url_for('main.scan_file', scan_id=s.id, kind='crop') }}" alt="" loading="lazy"><span>{{ s.taken_at|datefmt }}<small class="muted">{{ s.taken_at|datefmt('%H:%M') }}</small></span></span></td>
+          <td>{{ area_or_reason(s) }}</td>
+          <td>{% if ok and s.length_cm %}{{ s.length_cm|num(1) }} × {{ s.width_cm|num(1) }} cm{% else %}<span class="muted">—</span>{% endif %}</td>
+          <td>{{ 'Ruler-calibrated' if s.calibrated else 'Estimated (no ruler)' }}</td>
+          <td>{% if (s.area_cm2 or 0) > 0 %}Image analysis{% if s.method %} · {{ s.method|replace('_', ' ') }}{% endif %}{% if s.confidence %} · {{ (s.confidence * 100)|round|int }}% confidence{% endif %}{% else %}<span class="muted">—</span>{% endif %}</td>
+          <td><a class="link-more" href="{{ url_for('portal.scan', scan_id=s.id) }}">View{{ icon('chevron-right') }}</a></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <p class="small muted">Areas come from automatic image analysis of your photos. They are shown only when a ruler line was drawn; without one the scale is an estimate and is not reliable.</p>
+  {% else %}
+  {{ empty_state('history', 'No measurements yet', 'Measurements appear after your first photo check-in.', url_for('portal.upload', wound=wound.id), 'Upload photo', compact=True) }}
+  {% endif %}
+</section>
+
+<div class="p-grid even">
+  {# ------------------------------------------------------------ D/E. activity timeline #}
+  <section class="card">
+    <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('activity') }}</span><div><h2>Healing history</h2><p>Recorded activity for this wound, newest first</p></div></div></div>
+    <ol class="mwd-tl">
+      {% for e in events %}
+      <li><span class="mwd-tl-ic">{{ icon(e.icon) }}</span>
+        <div><b>{% if e.href %}<a href="{{ e.href }}">{{ e.title }}</a>{% else %}{{ e.title }}{% endif %}</b>
+          <small>{{ e.text }}</small><time datetime="{{ e.when.isoformat() }}">{{ e.when|datefmt('%d %b %Y, %H:%M') }}</time></div></li>
+      {% endfor %}
+    </ol>
+  </section>
+
+  {# ------------------------------------------------------------ treatment information #}
+  <section class="card">
+    <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('pill') }}</span><div><h2>Treatment information</h2><p>Recorded for this wound</p></div></div>
+      <a class="link-more" href="{{ url_for('portal.treatments', wound=wound.id) }}">View treatment details{{ icon('chevron-right') }}</a></div>
+    {% if treatment %}
+    <dl class="mwd-dl two">
+      <div><dt>Treatment</dt><dd>{{ treatment.product or 'Not named' }}</dd></div>
+      <div><dt>First applied</dt><dd>{{ treatment.first_applied|datefmt if treatment.first_applied else 'Not recorded' }}</dd></div>
+      <div><dt>Entries</dt><dd>{{ treatment.total }} ({{ treatment.changes }} re-application{{ 's' if treatment.changes != 1 }}, {{ treatment.removals }} removal{{ 's' if treatment.removals != 1 }})</dd></div>
+      <div><dt>Latest entry</dt><dd>{{ treatment.latest.event|capitalize }} · {{ treatment.latest.applied_on|datefmt }}</dd></div>
+    </dl>
+    <ul class="dress mwd-dress">
+      {% for t in wound.treatments|reverse %}
+      {% set bits = [t.product,
+                     ('Collagen ' ~ t.collagen_pct ~ '% / alginate ' ~ t.alginate_pct ~ '%') if t.collagen_pct is not none and t.alginate_pct is not none,
+                     ('Scaffold ' ~ t.scaffold_size_cm2|num(1) ~ ' cm²') if t.scaffold_size_cm2,
+                     ('Lot ' ~ t.lot_number) if t.lot_number,
+                     ('Exudate ' ~ t.exudate) if t.exudate,
+                     ('Pain ' ~ t.pain_score ~ '/10') if t.pain_score is not none,
+                     'Signs of infection noted' if t.infection_signs,
+                     t.notes]|select|list %}
+      <li><span class="dress-dot {{ t.event }}"></span>
+        <div><b>{{ t.event|capitalize }}</b> · {{ t.applied_on|datefmt }}{% if bits %}<small class="muted">{{ bits|join(' · ') }}</small>{% endif %}</div></li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    {{ empty_state('pill', 'No treatment recorded', 'Treatment entries for this wound will appear here once they are logged.', url_for('portal.treatments', wound=wound.id), 'Open Treatment Tracker', compact=True) }}
+    {% endif %}
+    <p class="small muted">WoundScan AI records treatment information; it does not apply or prescribe treatment. Photographs cannot show what happens to a scaffold inside the wound, and an area change does not prove a treatment worked. Follow your care team's instructions.</p>
+  </section>
+</div>
+
+{{ delete_dialog() }}
+{{ wound_delete_dialog() }}
+<dialog class="lightbox" id="lightbox" aria-label="Photo viewer">
+  <form method="dialog"><button class="lb-x" aria-label="Close">{{ icon('x') }}</button></form>
+  <img id="lightboxImg" alt="">
+  <p id="lightboxCap"></p>
+</dialog>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+  const td = document.getElementById('mwdTrend');
+  if (td) WoundScan.sparkline(document.getElementById('mwdChart'), JSON.parse(td.textContent));
+  WoundScan.compare();
+  WoundScan.lightbox();
+  WoundScan.photoMenus();
+</script>
+{% endblock %}

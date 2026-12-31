@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Support requests{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/help.css') }}">{% endblock %}
+{% block content %}
+{% from "_ui.html" import icon, toasts %}
+{% with messages = get_flashed_messages(with_categories=true) %}{{ toasts(messages) }}{% endwith %}
+{% set ic = {'submitted': 'mail', 'review': 'eye', 'waiting': 'info', 'resolved': 'check-circle', 'closed': 'archive'} %}
+<div class="hs" style="max-width:1100px;margin:1.5rem auto;padding:0 1rem">
+{% if t is none %}
+  <header class="tk-head"><div><p class="tk-ref">SUPPORT STAFF</p><h1>Support requests</h1>
+    <p class="muted">Requests patients sent from Help &amp; Support. Changes you save here are shown to the patient.</p></div></header>
+  <nav class="hs-jump" aria-label="Filter by status">
+    <a href="{{ url_for('support_staff.queue', status='open') }}"{{ ' aria-current=page' if status == 'open' }}>Open</a>
+    {% for k, v in statuses.items() %}<a href="{{ url_for('support_staff.queue', status=k) }}"{{ ' aria-current=page' if status == k }}>{{ v }}</a>{% endfor %}
+    <a href="{{ url_for('support_staff.queue', status='all') }}"{{ ' aria-current=page' if status == 'all' }}>All</a>
+  </nav>
+  <div class="hs-req">
+    {% if tickets %}
+    <table class="hs-table"><thead><tr><th>Ticket ID</th><th>Subject</th><th>Category</th><th>Patient</th><th>Status</th><th>Last updated</th><th></th></tr></thead>
+      <tbody>{% for x in tickets %}<tr>
+        <td data-l="Ticket ID"><b class="hs-ref">{{ x.ref }}</b></td><td data-l="Subject" class="hs-subj">{{ x.subject }}</td>
+        <td data-l="Category">{{ x.category_label }}</td><td data-l="Patient">{{ x.name }}</td>
+        <td data-l="Status"><span class="hs-status s-{{ x.status }}">{{ icon(ic[x.status]) }}{{ x.status_label }}</span></td>
+        <td data-l="Last updated">{{ x.updated_at.strftime('%d %b %Y, %H:%M') }}</td>
+        <td><a class="btn small" href="{{ url_for('support_staff.view', ref=x.ref) }}">Open</a></td></tr>{% endfor %}</tbody></table>
+    {% else %}<div class="hs-req-empty"><span class="hs-empty-ic">{{ icon('clipboard') }}</span><div><b>No requests here.</b></div></div>{% endif %}
+  </div>
+{% else %}
+  <header class="tk-head"><div>
+    <a class="tk-back" href="{{ url_for('support_staff.queue') }}">{{ icon('chevron-left') }}All requests</a>
+    <p class="tk-ref">TICKET {{ t.ref }} · {{ t.category_label }}</p><h1>{{ t.subject }}</h1>
+    <span class="hs-status s-{{ t.status }}">{{ icon(ic[t.status]) }}{{ t.status_label }}</span></div></header>
+  <div class="tk-grid">
+    <div>
+      <section class="tk-card"><h2>Description</h2><p class="tk-desc">{{ t.description }}</p>
+        {% if t.attachment_path %}<a class="tk-attach" href="{{ url_for('support.attachment', ref=t.ref) }}">{{ icon('download') }}{{ t.attachment_name or 'Attachment' }}</a>{% endif %}</section>
+      <section class="tk-card"><h2>History</h2><ol class="tk-tl">
+        {% for e in t.events|reverse %}<li class="{{ e.author }}"><span class="tk-tl-ic">{{ icon('users' if e.author == 'staff' else 'user') }}</span><div>
+          <b>{{ 'Support' if e.author == 'staff' else 'Patient' }} · {{ {'submitted': 'submitted the request', 'patient_note': 'added information', 'status': 'changed status to ' ~ statuses.get(e.status_to, ''), 'staff_note': 'wrote a message'}[e.kind] }}</b>
+          <time>{{ e.created_at.strftime('%d %b %Y, %H:%M') }}</time>{% if e.body %}<p class="tk-msg">{{ e.body }}</p>{% endif %}</div></li>{% endfor %}
+      </ol></section>
+    </div>
+    <aside>
+      <section class="tk-card"><h2>Update request</h2>
+        <form method="post" action="{{ url_for('support_staff.update', ref=t.ref) }}" class="hs-form" style="padding:0;border:0;box-shadow:none">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <div class="hs-field"><label for="stS">Status</label><select id="stS" name="status">
+            {% for k, v in statuses.items() %}<option value="{{ k }}"{{ ' selected' if k == t.status }}>{{ v }}</option>{% endfor %}</select></div>
+          <div class="hs-field"><label for="stM">Message to the patient <small>(optional)</small></label>
+            <textarea id="stM" name="message" rows="5" maxlength="2000"></textarea></div>
+          <button class="btn primary">{{ icon('save') }}Save</button>
+        </form></section>
+      <section class="tk-card"><h2>Patient</h2><dl class="tk-facts"><dt>Name</dt><dd>{{ t.name }}</dd><dt>Email</dt><dd>{{ t.email or '—' }}</dd>
+        <dt>Submitted</dt><dd>{{ t.created_at.strftime('%d %b %Y, %H:%M') }}</dd></dl></section>
+    </aside>
+  </div>
+{% endif %}
+</div>
+{% endblock %}

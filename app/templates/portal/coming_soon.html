@@ -1,0 +1,29 @@
+{% extends "portal/base.html" %}
+{% block title %}{{ page.title }}{% endblock %}
+{% block content %}
+{% from "_ui.html" import icon %}
+<header class="p-head">
+  <div><p class="eyebrow">{{ page.group }}</p><h1>{{ page.title }}</h1><p class="muted">{{ page.lead }}</p></div>
+</header>
+
+<section class="card soon">
+  <div class="soon-main">
+    <span class="soon-ic">{{ icon(page.icon) }}</span>
+    <span class="pill neutral-pill">Coming soon</span>
+    <h2>{{ page.title }} is on its way</h2>
+    <p class="muted">We're still building this section. In the meantime, the pages below cover part of it.</p>
+  </div>
+  {% if page.related %}
+  <h3 class="sec-h">{{ icon('arrow-right') }}Available now</h3>
+  <ul class="wound-cards">
+    {% for ep, ic, label, text in page.related %}
+    <li><a class="wound-card" href="{{ url_for(ep) }}">
+      <span class="t-ic">{{ icon(ic) }}</span>
+      <div><b>{{ label }}</b><small>{{ text }}</small></div>
+      {{ icon('chevron-right') }}
+    </a></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+</section>
+{% endblock %}

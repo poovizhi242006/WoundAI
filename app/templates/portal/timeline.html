@@ -1,0 +1,657 @@
+{% extends "portal/base.html" %}
+{% block title %}Healing Progress{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/scan-manage.css') }}">{% endblock %}
+{% block content %}
+{% from "_ui.html" import icon, empty_state, toast_template %}
+{{ toast_template() }}
+
+{% macro photo(scan, kind, alt) -%}
+<span class="ph-frame" data-photo>
+  <img src="{{ url_for('main.scan_file', scan_id=scan.id, kind=kind) }}" alt="{{ alt }}" loading="lazy" onerror="this.parentNode.classList.add('ph-missing')">
+  <span class="ph-missing-txt">{{ icon('camera') }}Photo unavailable</span>
+</span>
+{%- endmacro %}
+
+{# Physical (cm²) measurements are not shown on this patient page; they stay stored for clinical use and reports. #}
+{% macro patient_msgs(messages) -%}
+{% for m in messages if m.kind != 'measured' and not m.text.startswith('Physical measurement') %}{{ caller(m) }}{% endfor %}
+{%- endmacro %}
+
+{% macro status_pill(sc) -%}
+{% set a = sc.assessment %}
+{% if a and a.closure_status == 'confirmed' %}<span class="pill good">Closure confirmed by clinician</span>
+{% elif a and a.state == 'possible-closure' and a.closure_status != 'not-confirmed' %}<span class="pill good">Possible closure · AI, unconfirmed</span>
+{% elif sc.has_measurement %}<span class="pill good">Measured · confirmed scale</span>
+{% elif sc.outlined %}<span class="pill neutral-pill">Outline only · no confirmed scale</span>
+{% elif sc.method|review_message %}<span class="pill warning">Inconclusive · needs correction</span>
+{% else %}<span class="pill warning">Wound not detected</span>{% endif %}
+{% if a and a.manual %}<span class="pill warning">Manually corrected</span>{% endif %}
+{% if sc.excluded_from_tracking %}<span class="pill sm-badge">{{ icon('eye-off') }}Excluded from tracking</span>{% endif %}
+{%- endmacro %}
+
+{% macro scan_menu(r) -%}{% set sc = r.scan %}{% set blocked = delete_blocks.get(sc.id) %}
+<div class="sm-menu" data-sm-menu>
+  <button type="button" class="sm-menu-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Actions for scan {{ r.number }}" title="More actions">{{ icon('more-v') }}</button>
+  <div class="sm-menu-list" role="menu" hidden>
+    <button type="button" role="menuitem" data-sm-view="{{ sc.id }}">{{ icon('eye') }}View photo</button>
+    {% if sc.excluded_from_tracking %}
+    <button type="button" role="menuitem" data-sm-action="restore" data-scan="{{ sc.id }}" data-url="{{ url_for('portal.scan_tracking', scan_id=sc.id) }}">{{ icon('rotate-ccw') }}Restore to healing tracking</button>
+    {% else %}
+    <button type="button" role="menuitem" data-sm-action="exclude" data-scan="{{ sc.id }}" data-url="{{ url_for('portal.scan_tracking', scan_id=sc.id) }}">{{ icon('eye-off') }}Exclude from healing tracking</button>
+    {% endif %}
+    <button type="button" role="menuitem" class="sm-danger" data-sm-delete="{{ url_for('portal.scan_delete', scan_id=sc.id) }}" data-scan="{{ sc.id }}"{% if blocked %} data-blocked="{{ blocked }}"{% endif %}>{{ icon('trash') }}Delete photo</button>
+  </div>
+  <template id="sm-view-{{ sc.id }}">
+    <h2 class="sm-view-title">Scan {{ r.number }} · {{ sc.taken_at|datefmt }}</h2>
+    {% if sc.excluded_from_tracking %}<p class="sm-view-ex">{{ icon('eye-off') }}<span><b>Excluded from tracking</b>{% if sc.excluded_at %} on {{ sc.excluded_at|datefmt }}{% endif %}. Kept in your photo history; not used for healing progress calculations.</span></p>{% endif %}
+    <figure class="sm-view-ph"><img src="{{ url_for('main.scan_file', scan_id=sc.id, kind='image') }}" alt="Original photo of scan {{ r.number }}" onerror="this.parentNode.classList.add('ph-missing')"><figcaption class="small muted">Original photo, as uploaded</figcaption></figure>
+    <dl class="sm-view-dl">
+      <div><dt>Capture date</dt><dd>{{ sc.taken_at|datefmt }} {{ sc.taken_at|datefmt('%H:%M') }}{% if sc.date_issue %} · <span class="pill warning">Date unconfirmed</span>{% endif %}</dd></div>
+      <div><dt>Uploaded</dt><dd>{{ sc.created_at|datefmt("%d %b %Y %H:%M") if sc.created_at else "Not recorded" }}</dd></div>
+      <div><dt>Wound outline</dt><dd>{{ 'Validated outline' if sc.outlined else 'No validated outline' }}</dd></div>
+      <div><dt>Analysis status</dt><dd class="sm-view-pills">{{ status_pill(sc) }}</dd></div>
+      {% if sc.confidence is not none %}<div><dt>Detection confidence</dt><dd>{{ (sc.confidence * 100)|round|int }}%</dd></div>{% endif %}
+    </dl>
+    {% set ai = sc.ai %}
+    <section class="sm-view-ai"><h3>{{ icon('sparkles') }}AI analysis</h3>
+      {% if ai and (ai.patient_summary or ai.summary) %}<p>{{ ai.patient_summary or ai.summary }}</p><p class="small muted">{{ sc.ai_model or 'AI' }}{% if sc.ai_analyzed_at %} · {{ sc.ai_analyzed_at|datefmt }}{% endif %} · AI output, not a diagnosis.</p>
+      {% else %}<p class="small muted">No AI review was requested for this photo.</p>{% endif %}
+    </section>
+    <p class="sm-view-more"><a class="btn small" href="{{ url_for('portal.scan', scan_id=sc.id) }}">Open full analysis{{ icon('chevron-right') }}</a></p>
+  </template>
+</div>
+{%- endmacro %}
+
+{# ============================================================ header #}
+<header class="hp-hero">
+  <div class="hp-hero-main">
+    <p class="eyebrow">Main</p>
+    <h1>Healing Progress</h1>
+    <p class="hp-sub">Track your wound measurements, review photograph history and monitor recorded changes over time.</p>
+    {% if wound %}
+    <ul class="hp-meta" aria-label="Selected wound">
+      <li><span>Wound</span><b>{{ wound.label }}</b></li>
+      <li><span>Location</span><b>{{ wound.location or 'Not recorded' }}</b></li>
+      <li><span>Wound ID</span><b>W-{{ '%04d'|format(wound.id) }}</b></li>
+      <li><span>Registered</span><b>{{ wound.created_at|datefmt if wound.created_at else 'Not recorded' }}</b></li>
+      <li><span>Latest photo</span><b>{{ latest.taken_at|datefmt if latest else 'None yet' }}</b></li>
+      <li><span>Monitoring</span><b>{% if monitor_days is not none and history|length > 1 %}{{ monitor_days }} day{{ 's' if monitor_days != 1 }}{% elif latest %}Started {{ latest.taken_at|datefmt }}{% else %}Not started{% endif %}</b></li>
+    </ul>
+    {% endif %}
+  </div>
+  {% if wound %}
+  <div class="hp-hero-side">
+    <div class="hp-actions">
+      <a class="btn primary" href="{{ url_for('portal.upload', wound=wound.id) }}">{{ icon('camera') }}Upload photo</a>
+      <a class="btn" href="{{ url_for('portal.reports') }}">{{ icon('report') }}Reports</a>
+    </div>
+    {% if patient.wounds|length > 1 %}
+    <form method="get" action="{{ url_for('portal.timeline') }}" class="hp-wounds wound-switch">
+      <label class="hp-wounds-lbl" for="hpWoundSel">Showing records for</label>
+      <select id="hpWoundSel" name="wound" onchange="this.form.submit()">
+        {% for w in patient.wounds %}<option value="{{ w.id }}" {{ 'selected' if w.id == wound.id }}>{{ w.location or w.label }} · W-{{ '%04d'|format(w.id) }}{{ ' (closed)' if w.status == 'healed' }}</option>{% endfor %}
+      </select>
+      <noscript><button class="btn small">Show</button></noscript>
+    </form>
+    {% endif %}
+  </div>
+  {% endif %}
+</header>
+
+{% if not wound %}
+<section class="card">
+  {{ empty_state('chart', 'No wound registered yet', 'Register your wound with its first photo. Your measurements and healing trend will appear here.', url_for('portal.upload'), 'Upload Wound Photo') }}
+</section>
+
+{% elif not latest %}
+<section class="card">
+  {{ empty_state('chart', 'No photographs yet', 'Your first photo sets the baseline. Measurements from later photos build your healing graph.', url_for('portal.upload', wound=wound.id), 'Upload photo') }}
+</section>
+
+{% else %}
+{# ============================================================ summary cards #}
+{% set vp = visual %}
+<h2 class="hp-group-h">{{ icon('eye') }}Visual healing progress <small>from your analysed photos · no ruler needed</small></h2>
+<section class="hp-cards" aria-label="Visual healing progress">
+  <article class="hp-card">
+    <span class="hp-card-ic">{{ icon('camera') }}</span>
+    <span class="hp-card-lbl">Analysed photos</span>
+    <b class="hp-card-val">{{ vp.points|length }}<small> of {{ history|length }}</small></b>
+    <span class="hp-card-sub">{% if vp.points %}Wound outline found and appearance analysed{% else %}No photo analysed yet{% endif %}</span>
+  </article>
+  <article class="hp-card">
+    <span class="hp-card-ic">{{ icon('compare') }}</span>
+    <span class="hp-card-lbl">Photos compared</span>
+    <b class="hp-card-val">{{ vp.pairs|length }}</b>
+    <span class="hp-card-sub">{% if vp.pairs %}Each analysed photo with the one before it{% else %}Starts from your second analysed photo{% endif %}</span>
+  </article>
+  <article class="hp-card hp-card-wide">
+    <span class="hp-card-ic">{{ icon('activity') }}</span>
+    <span class="hp-card-lbl">Latest visible change</span>
+    {% if vp.latest and vp.latest.message %}<b class="hp-card-txt">{{ vp.latest.message.short }}</b>
+    <span class="hp-card-sub">Photo {{ vp.latest.newer.number }} ({{ vp.latest.newer.date|datefmt }}) vs photo {{ vp.latest.older.number }} ({{ vp.latest.older.date|datefmt }})</span>
+    {% else %}<b class="hp-card-val muted-num">—</b><span class="hp-card-sub">Needs two analysed photos</span>{% endif %}
+  </article>
+  <article class="hp-card">
+    <span class="hp-card-ic">{{ icon('calendar') }}</span>
+    <span class="hp-card-lbl">Tracked over</span>
+    {% if vp.points|length > 1 %}<b class="hp-card-val">{{ vp.days }}<small> day{{ 's' if vp.days != 1 }}</small></b>
+    <span class="hp-card-sub">{{ vp.first|datefmt }} → {{ vp.last|datefmt }}</span>
+    {% else %}<b class="hp-card-val muted-num">—</b><span class="hp-card-sub">Needs two analysed photos</span>{% endif %}
+  </article>
+</section>
+
+<p class="hp-cards-note small muted">Visual changes are observations from your photos, not a healing assessment. Discuss what they mean with your care team.</p>
+
+{% if date_issues %}
+<div class="hp-callout hp-date-warn" role="note">{{ icon('alert') }}<div>
+  <b>{{ date_issues|length }} check-in{{ 's have' if date_issues|length != 1 else ' has' }} a capture date that can't be right</b>
+  <span class="small">The recorded date is later than the upload time, so the order below may be wrong. The dates are not changed automatically: open
+  {% for s in date_issues %}<a href="{{ url_for('portal.scan', scan_id=s.id) }}#photo-date">scan {{ rows|selectattr('scan', 'equalto', s)|map(attribute='number')|first }}</a>{{ ', ' if not loop.last }}{% endfor %}
+  and enter the day the photo was actually taken.</span></div></div>
+{% endif %}
+
+{% if latest_progress %}
+<section class="card hp-latest" aria-label="Latest progress">
+  <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('activity') }}</span><div><h2>Latest progress</h2>
+    <p>Scan {{ numbers[latest_progress.newer.id] }} ({{ latest_progress.newer.taken_at|datefmt }}) compared with scan {{ numbers[latest_progress.older.id] }} ({{ latest_progress.older.taken_at|datefmt }}){% if latest_progress.days %}, {{ latest_progress.days }} day{{ 's' if latest_progress.days != 1 }} apart{% endif %}</p></div></div></div>
+  <ul class="hp-msgs">
+    {% call(m) patient_msgs(latest_progress.messages) %}<li class="hp-msg {{ m.tone }} k-{{ m.kind }}">{{ icon({'visual': 'eye', 'unavailable': 'info', 'closure': 'check'}[m.kind]) }}<span>{{ m.text }}</span></li>{% endcall %}
+  </ul>
+  <p class="small muted">Generated from the stored analysis of these two photos only. Visual changes are observations from the photos, not confirmed physical healing.</p>
+</section>
+{% endif %}
+
+{# ============================================================ visual tissue composition (no ruler needed) #}
+{% set TC = [('granulation_pct', 'Red', 'Granulation-like', 'gran'), ('slough_pct', 'Yellow', 'Slough-like', 'slough'),
+             ('necrotic_pct', 'Dark', 'Necrotic-like or scab', 'necro'), ('epithelial_pct', 'Pink', 'New-skin-like', 'epi')] %}
+<span id="graph" aria-hidden="true"></span>
+<section class="card hp-vtrend vtc" id="visualTrend" aria-labelledby="vtT">
+  <header class="vtc-head">
+    <div>
+      <p class="hp-kicker">Visual healing trend</p>
+      <h2 id="vtT">Visual Tissue Composition</h2>
+      <p class="vtc-lede">Track changes in the visible tissue appearance of your wound across uploaded photographs.</p>
+    </div>
+    {% if visual.points %}<span class="vtc-count">{{ visual.points|length }} analysed photo{{ 's' if visual.points|length != 1 }}{% if visual.points|length > 1 %} · {{ visual.first|datefmt('%d %b') }} – {{ visual.last|datefmt('%d %b %Y') }}{% endif %}</span>{% endif %}
+  </header>
+
+  {% if visual.points %}{% set last = visual.points[-1] %}{% set prev = visual.points[-2] if visual.points|length > 1 else none %}
+  <div class="vtc-cards" role="list" aria-label="Latest analysed photo, {{ last.date|datefmt }}">
+    {% for key, colour, name, cls in TC %}{% set v = last['values'][key] %}
+    <article class="vtc-card" role="listitem">
+      <div class="vtc-card-top"><i class="vtc-dot {{ cls }}" aria-hidden="true"></i><span class="vtc-card-lbl">{{ colour }} <small>{{ name }}</small></span></div>
+      <b class="vtc-card-val">{{ v|num(0) }}<small>%</small></b>
+      <span class="vtc-meter" aria-hidden="true"><span class="{{ cls }}" style="width: {{ [[v, 0]|max, 100]|min }}%"></span></span>
+      <span class="vtc-card-sub">{% if prev %}{% set dlt = v - prev['values'][key] %}{% if dlt|abs < 1 %}Same as photo {{ prev.number }}{% else %}{{ '%+.0f'|format(dlt) }} points vs photo {{ prev.number }}{% endif %}{% else %}First analysed photo{% endif %}</span>
+    </article>
+    {% endfor %}
+  </div>
+  <p class="vtc-cards-note small">Latest analysed photo: photo {{ last.number }}, {{ last.date|datefmt }}. Share of each colour inside the wound outline.</p>
+  {% endif %}
+
+  {% if visual.chart %}{% set ch = visual.chart %}
+  <figure class="vtc-chart" data-vtc-chart>
+    <div class="vtc-scroll">
+    <svg viewBox="0 0 {{ ch.width }} {{ ch.height }}" role="img" aria-labelledby="vtT vtDesc" class="vt-svg">
+      <desc id="vtDesc">Tissue colour shares for {{ visual.points|length }} analysed photos from {{ visual.first|datefmt }} to {{ visual.last|datefmt }}. The comparison below lists every value.</desc>
+      <rect x="{{ ch.left }}" y="{{ ch.top }}" width="{{ ch.right - ch.left }}" height="{{ ch.bottom - ch.top }}" class="vt-plotbg" rx="8"/>
+      {% for g in ch.grid %}<line x1="{{ ch.left }}" x2="{{ ch.right }}" y1="{{ g.y }}" y2="{{ g.y }}" class="vt-grid{{ ' base' if loop.first }}"/><text x="{{ ch.left - 10 }}" y="{{ g.y + 4 }}" class="vt-ax" text-anchor="end">{{ g.label }}</text>{% endfor %}
+      {% for t in ch.ticks %}<line x1="{{ t.x }}" x2="{{ t.x }}" y1="{{ ch.top }}" y2="{{ ch.bottom }}" class="vt-vgrid"/><text x="{{ t.x }}" y="{{ ch.bottom + 20 }}" class="vt-ax vt-date" text-anchor="middle">{{ t.label }}</text><text x="{{ t.x }}" y="{{ ch.bottom + 36 }}" class="vt-ax vt-n" text-anchor="middle">Photo {{ t.number }}</text>{% endfor %}
+      {% for sr in ch.series %}<path d="{{ sr.curve }}" class="vt-line {{ sr.cls }}" data-series="{{ sr.cls }}"/>{% endfor %}
+      {% for sr in ch.series %}{% for d in sr.dots %}
+      <circle cx="{{ d.x }}" cy="{{ d.y }}" r="5" class="vt-dot {{ sr.cls }}" data-series="{{ sr.cls }}" tabindex="0"
+              data-tip-cat="{{ sr.label }}" data-tip-val="{{ d.v|num(0) }}%" data-tip-when="Photo {{ d.number }} · {{ d.date|datefmt }}"
+              aria-label="{{ sr.label }}: {{ d.v|num(0) }}%, photo {{ d.number }}, {{ d.date|datefmt }}"/>
+      {% endfor %}{% endfor %}
+    </svg>
+    </div>
+    <div class="vtc-tip" role="status" hidden><span class="vtc-tip-cat"><i></i><b></b></span><strong></strong><small></small></div>
+  </figure>
+  <ul class="vtc-legend" aria-label="Legend">
+    {% for key, colour, name, cls in TC %}<li><button type="button" class="vtc-leg" data-series="{{ cls }}" aria-pressed="true"><i class="vtc-dot {{ cls }}"></i>{{ colour }} <span>– {{ name }}</span></button></li>{% endfor %}
+  </ul>
+  {% elif visual.points %}
+  <p class="hp-callout small">{{ icon('info') }}<span>One analysed photo so far ({{ visual.points[0].date|datefmt }}). The trend appears as soon as a second photo of this wound has been analysed.</span></p>
+  {% else %}
+  <p class="hp-callout small">{{ icon('info') }}<span>No photo of this wound has a wound outline yet, so there is no appearance to compare.{% if rows %} Open a photo and use “Show us where the wound is” to help the analysis.{% endif %}</span></p>
+  {% endif %}
+
+  {% if visual.pairs %}
+  <div class="vtc-compare">
+    <h3 class="vtc-sub">{{ icon('compare') }}Photo-by-photo comparison <small>each analysed photo with the one before it, newest first</small></h3>
+    {% for pr in visual.pairs|reverse %}{% set cw = (pr.newer.scan.ai or {}).get('comparison_with_previous') %}
+    <article class="vtc-pair"{% if not loop.first %} data-older{% endif %}>
+      <div class="vtc-pair-photos">
+        {% for p, tag in [(pr.older, 'Previous'), (pr.newer, 'Latest' if loop.first else 'Later')] %}
+        <a class="vtc-ph" href="{{ url_for('portal.scan', scan_id=p.id) }}">
+          <img src="{{ url_for('main.scan_file', scan_id=p.id, kind='tissuezoom') }}" alt="Photo {{ p.number }}, {{ p.date|datefmt }}, with the wound outline" loading="lazy">
+          <span><b>{{ tag }} · Photo {{ p.number }}</b><small>{{ p.date|datefmt }}</small></span>
+        </a>{% if loop.first %}<span class="vtc-arrow" aria-hidden="true">{{ icon('arrow-right') }}</span>{% endif %}
+        {% endfor %}
+      </div>
+      <div class="vtc-pair-body">
+        <p class="vtc-pair-when">{{ pr.days }} day{{ 's' if pr.days != 1 }} apart</p>
+        <ul class="vtc-deltas">
+          {% for key, colour, name, cls in TC %}{% set a, b = pr.older['values'][key], pr.newer['values'][key] %}{% set dlt = b - a %}
+          <li><i class="vtc-dot {{ cls }}" aria-hidden="true"></i><span class="vtc-d-lbl">{{ colour }}</span>
+            <span class="vtc-d-val">{{ a|num(0) }}% <span aria-hidden="true">→</span><span class="sr-only">to</span> <b>{{ b|num(0) }}%</b></span>
+            <span class="vtc-d-chg{{ ' big' if dlt|abs >= 10 }}">{% if dlt|abs < 1 %}no change{% else %}{{ '%+.0f'|format(dlt) }} pts{% endif %}</span></li>
+          {% endfor %}
+        </ul>
+        <p class="vtc-obs"><span class="vtc-obs-tag">Observed</span>{{ pr.message.short if pr.message else 'No comparison message' }}</p>
+        {% if cw and cw.previous_scan_id == pr.older.id and cw.patient_summary %}
+        <p class="vtc-obs ai"><span class="vtc-obs-tag">AI review</span>{{ cw.patient_summary }}</p>
+        {% endif %}
+      </div>
+    </article>
+    {% endfor %}
+    {% if visual.pairs|length > 3 %}<button type="button" class="btn small vtc-more" data-vtc-more aria-expanded="false">Show all {{ visual.pairs|length }} comparisons</button>{% endif %}
+  </div>
+  {% endif %}
+
+  {% if visual.skipped %}<p class="small muted hp-foot">{{ icon('info') }}Not in this trend: {% for k in visual.skipped %}photo {{ k.number }} ({{ k.reason[0]|lower ~ k.reason[1:] }}){{ '; ' if not loop.last else '.' }}{% endfor %}</p>{% endif %}
+  <p class="vtc-note">{{ icon('info') }}<span>AI-generated colour estimates may vary with lighting, camera angle and image quality. They do not independently establish wound healing or diagnose tissue conditions. Changes under 10 points are not reported as visible changes.</span></p>
+</section>
+
+{# ============================================================ healing timeline #}
+<section class="card hp-graph hp-timeline-card" id="timeline">
+  {# ---------- data table (also the accessible view of the graph) #}
+  <details class="hp-table" open>
+    <summary id="hpTableNote">{{ icon('history') }}Healing timeline <small>every check-in in capture-date order, newest first</small></summary>
+    <div class="table-wrap">
+      <table class="hist-table hp-tl-table">
+        <thead><tr><th>Scan</th><th>Photo</th><th>Capture date</th><th>Uploaded</th><th>Outline</th><th>Status</th><th>Compared with the scan before</th><th></th></tr></thead>
+        <tbody>
+        {% for r in rows|reverse %}{% set sc = r.scan %}
+          <tr id="scan-row-{{ sc.id }}" class="{{ 'sm-excluded' if sc.excluded_from_tracking }}" data-scan-row="{{ sc.id }}">
+            <td><b>{{ r.number }}</b></td>
+            <td><a href="{{ url_for('portal.scan', scan_id=sc.id) }}" class="hist-when"><img src="{{ url_for('main.scan_file', scan_id=sc.id, kind='image') }}" alt="Scan {{ r.number }} photo" loading="lazy"></a></td>
+            <td>{{ sc.taken_at|datefmt }}<small class="muted"> {{ sc.taken_at|datefmt('%H:%M') }}</small>
+              {% if sc.date_issue %}<br><span class="pill warning" title="{{ sc.date_issue }}">Date unconfirmed</span>{% endif %}</td>
+            <td>{{ sc.created_at|datefmt("%d %b %Y") if sc.created_at else "—" }}</td>
+            <td>{% if sc.outlined %}<a href="{{ url_for('main.scan_file', scan_id=sc.id, kind='overlay') }}" class="hist-when" target="_blank" rel="noopener"><img src="{{ url_for('main.scan_file', scan_id=sc.id, kind='tissuezoom') }}" alt="Scan {{ r.number }}: close-up with the wound outline" loading="lazy"></a>{% else %}<span class="muted">No validated outline</span>{% endif %}</td>
+            <td>{{ status_pill(sc) }}</td>
+            <td class="hp-obs">{% if sc.excluded_from_tracking %}<span class="muted">Not compared: excluded from tracking</span>
+              {% elif r.observations %}<small class="muted">vs scan {{ r.ref_number }}</small><ul>{% call(m) patient_msgs(r.observations) %}<li class="{{ m.tone }}" title="{{ m.text }}">{{ m.short }}</li>{% endcall %}</ul><a class="small" href="{{ url_for('portal.timeline', wound=wound.id, a=r.ref_id, b=sc.id) }}#compare">Details</a>{% elif r.number == 1 %}<span class="muted">First check-in (baseline)</span>{% else %}<span class="muted">—</span>{% endif %}</td>
+            <td class="sm-cell">{{ scan_menu(r) }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </details>
+  {% if chart.hidden %}<p class="small muted hp-foot sm-foot">{{ icon('eye-off') }}{{ chart.hidden }} of {{ chart.total }} check-in{{ 's' if chart.total != 1 }} {{ 'are' if chart.hidden != 1 else 'is' }} excluded from healing tracking by you. {{ 'They stay' if chart.hidden != 1 else 'It stays' }} in your photo history but {{ 'are' if chart.hidden != 1 else 'is' }} not used for the graph, area change or comparisons.</p>{% endif %}
+</section>
+
+{# ============================================================ visual progress (works without a ruler) #}
+{% if rows %}
+<section class="card hp-visual" id="visual" aria-labelledby="vpT">
+  <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('eye') }}</span><div><h2 id="vpT">Visual progress</h2>
+    <p>Every photo of this wound in the order it was taken, with what changed in how the wound looks. No ruler needed.</p></div></div></div>
+  <ol class="vp-strip">
+  {% for r in rows %}{% set sc = r.scan %}{% set ok = sc.method and (sc.area_cm2 or 0) > 0 and not (sc.method or '').startswith('needs-review') %}
+    {% set vis = r.observations|selectattr('kind', 'in', ['visual', 'closure'])|list %}
+    <li class="vp-item{{ ' vp-off' if sc.excluded_from_tracking }}" id="vp-{{ sc.id }}">
+      <a href="{{ url_for('portal.scan', scan_id=sc.id) }}" class="vp-photo"><img src="{{ url_for('main.scan_file', scan_id=sc.id, kind='tissuezoom' if ok else 'image') }}" alt="Photo {{ r.number }}, taken {{ sc.taken_at|datefmt }}" loading="lazy"></a>
+      <p class="vp-when"><b>Photo {{ r.number }}</b> · {{ sc.taken_at|datefmt }}</p>
+      {% if ok %}
+      <div class="tissue vp-tissue" role="img" aria-label="Tissue colours: red {{ sc.granulation_pct|num(0) }}%, yellow {{ sc.slough_pct|num(0) }}%, dark {{ sc.necrotic_pct|num(0) }}%, pink {{ sc.epithelial_pct|num(0) }}%">
+        {% for key, cls in [('granulation_pct','gran'),('slough_pct','slough'),('necrotic_pct','necro'),('epithelial_pct','epi')] %}{% if sc[key] %}<span class="{{ cls }}" style="flex-grow: {{ sc[key] }}"></span>{% endif %}{% endfor %}
+      </div>
+      {% endif %}
+      <p class="vp-note small">
+        {% if sc.excluded_from_tracking %}Left out of tracking by you.
+        {% elif not ok %}{% if sc.assessment and sc.assessment.state == 'possible-closure' %}Possible closure – needs your care team to confirm.{% else %}Wound outline not found, so not compared. Not counted as healed.{% endif %}
+        {% elif vis %}{{ vis[0].short }}{% if r.ref_number %} <span class="muted">vs photo {{ r.ref_number }}</span>{% endif %}
+        {% elif r.number == 1 or not r.ref_number %}First photo we can compare from.
+        {% else %}Compared with photo {{ r.ref_number }}.{% endif %}
+      </p>
+      {% if sc.wound_check is none and sc.assessment and sc.assessment.registration and not sc.assessment.registration.ok %}<a class="vp-ask small" href="{{ url_for('portal.scan', scan_id=sc.id) }}#woundCheck">Is this the same wound? Tell us</a>{% endif %}
+    </li>
+  {% endfor %}
+  </ol>
+  <ul class="tissue-legend vp-legend small"><li><i class="gran"></i>Red</li><li><i class="slough"></i>Yellow</li><li><i class="necro"></i>Dark</li><li><i class="epi"></i>Pink (new skin)</li></ul>
+  <p class="small muted">Colours are an AI estimate from the photo and change with lighting. They are observations, not a diagnosis, and they are not a size measurement.</p>
+</section>
+{% endif %}
+
+{# ============================================================ compare any two check-ins #}
+<section class="card hp-cmp" id="compare">
+  <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('compare') }}</span><div><h2>Compare check-ins</h2><p>Any two of your photos, original and unedited · tap a photo to enlarge</p></div></div></div>
+  {% if pair %}{% set p0, p1 = pair.older, pair.newer %}
+  <form class="hp-pick" method="get" action="{{ url_for('portal.timeline') }}#compare">
+    <input type="hidden" name="wound" value="{{ wound.id }}">
+    <div class="hp-pick-quick" role="group" aria-label="Quick comparisons">
+      <a class="chip{{ ' active' if preset == 'previous' }}" href="{{ url_for('portal.timeline', wound=wound.id) }}#compare" {{ 'aria-current=true' if preset == 'previous' }}>Previous vs latest</a>
+      <a class="chip{{ ' active' if preset == 'initial' }}" href="{{ url_for('portal.timeline', wound=wound.id, cmp='initial') }}#compare" {{ 'aria-current=true' if preset == 'initial' }}>Initial vs latest</a>
+    </div>
+    <label>Earlier
+      <select name="a">{% for r in rows %}<option value="{{ r.scan.id }}" {{ 'selected' if r.scan.id == p0.id }}>Scan {{ r.number }} · {{ r.scan.taken_at|datefmt }}</option>{% endfor %}</select></label>
+    <label>Later
+      <select name="b">{% for r in rows %}<option value="{{ r.scan.id }}" {{ 'selected' if r.scan.id == p1.id }}>Scan {{ r.number }} · {{ r.scan.taken_at|datefmt }}</option>{% endfor %}</select></label>
+    <button class="btn small">{{ icon('compare') }}Compare</button>
+  </form>
+  <div class="hp-cmp-grid">
+    {% for sc, label in [(p0, 'Earlier'), (p1, 'Later')] %}{% set num = rows|selectattr('scan', 'equalto', sc)|map(attribute='number')|first %}
+    <figure class="hp-ph {{ 'initial' if loop.first else 'latest' }}">
+      <button type="button" class="hp-ph-img" data-lightbox="{{ url_for('main.scan_file', scan_id=sc.id, kind='image') }}" data-caption="Scan {{ num }} · {{ sc.taken_at|datefmt('%d %b %Y, %H:%M') }}">
+        {{ photo(sc, 'image', 'Scan ' ~ num ~ ' wound photo') }}
+        {% if sc.outlined %}<img class="hp-ph-overlay" src="{{ url_for('main.scan_file', scan_id=sc.id, kind='overlay') }}" alt="Scan {{ num }} with the wound outline" loading="lazy" hidden>{% endif %}
+        <span class="hp-ph-tag">{{ label }} · scan {{ num }}</span>
+      </button>
+      <figcaption>
+        <div><span class="hp-ph-date">{{ sc.taken_at|datefmt('%d %b %Y') }}</span><small class="muted">{{ sc.taken_at|datefmt('%H:%M') }} · uploaded {{ sc.created_at|datefmt if sc.created_at else '—' }}</small>
+          {% if sc.date_issue %}<span class="pill warning" title="{{ sc.date_issue }}">Date unconfirmed</span>{% endif %}</div>
+        <div class="hp-ph-state">{{ status_pill(sc) }}</div>
+        <a class="link-more" href="{{ url_for('portal.scan', scan_id=sc.id) }}">Details{{ icon('chevron-right') }}</a>
+      </figcaption>
+    </figure>
+    {% endfor %}
+  </div>
+  {% if p0.outlined or p1.outlined %}
+  <label class="hp-overlay-toggle small"><input type="checkbox" data-overlay-toggle> Show the wound outline (where one was validated)</label>
+  {% endif %}
+  {% set la = p1.assessment %}
+  {% if la and (la.state == 'possible-closure' or la.closure_status == 'confirmed') and la.closure_status != 'not-confirmed' %}
+  <div class="trk-closure{{ ' confirmed' if la.closure_status == 'confirmed' }}">
+    {% if la.closure_status == 'confirmed' %}
+    <h3>{{ icon('check') }}Wound closure confirmed by a clinician</h3>
+    <p class="small">Confirmed by {{ la.closure_reviewer_name or 'a clinician' }} on {{ la.closure_reviewed_at|datefmt('%d %b %Y') }}. The earlier photo analysis had suggested possible closure.</p>
+    {% else %}
+    <h3>{{ icon('eye') }}Possible Wound Closure Detected</h3>
+    <p class="small">No identifiable open wound was found at the previous wound location in this photo. This may indicate wound closure, but it requires clinical confirmation. It is not counted as a healed wound.</p>
+    {% endif %}
+  </div>
+  {% endif %}
+  <div class="hp-diff">
+    <span class="hp-diff-ic">{{ icon('compare') }}</span>
+    <div>
+      <p><b>Scan {{ rows|selectattr('scan', 'equalto', p0)|map(attribute='number')|first }} → scan {{ rows|selectattr('scan', 'equalto', p1)|map(attribute='number')|first }}</b>{% if pair.days %} · {{ pair.days }} day{{ 's' if pair.days != 1 }} apart{% endif %}</p>
+      <ul class="hp-msgs">{% call(m) patient_msgs(pair.messages) %}<li class="hp-msg {{ m.tone }} k-{{ m.kind }}">{{ icon({'visual': 'eye', 'unavailable': 'info', 'closure': 'check'}[m.kind]) }}<span>{{ m.text }}</span></li>{% endcall %}</ul>
+      {% if pair.tissue %}
+      <table class="trk-table hp-tissue"><thead><tr><th>Tissue colour (estimate)</th><th>Earlier</th><th>Later</th><th>Change</th></tr></thead>
+        <tbody>{% for t in pair.tissue %}<tr><td>{{ t.label }}</td><td>{{ t.prev|num(0) }}%</td><td>{{ t.now|num(0) }}%</td><td>{{ '%+.0f'|format(t.diff) }} points</td></tr>{% endfor %}</tbody></table>
+      {% endif %}
+      <small class="muted">Observations from the stored analysis, not a healing assessment.</small>
+    </div>
+  </div>
+  <details class="hp-slider">
+    <summary>{{ icon('compare') }}Compare with a slider</summary>
+    <div class="compare" style="--pos: 50%">
+      <img src="{{ url_for('main.scan_file', scan_id=p1.id, kind='image') }}" alt="Later wound photo" onerror="this.closest('.compare').classList.add('ph-missing')">
+      <img class="compare-top" src="{{ url_for('main.scan_file', scan_id=p0.id, kind='image') }}" alt="Earlier wound photo">
+      <span class="compare-tag left">Earlier</span><span class="compare-tag right">Later</span>
+      <span class="compare-handle" aria-hidden="true"></span>
+      <input type="range" min="0" max="100" value="50" aria-label="Comparison slider">
+    </div>
+    <p class="small muted">Both photos are shown unedited. Differences in distance, angle or lighting change how a wound looks.</p>
+  </details>
+  <ul class="hp-limits small">
+    {% if la %}{% for n in la.notes %}<li>{{ n }}</li>{% endfor %}{% endif %}
+    <li>Visible changes in colour or outline are observations from the photos. Camera angle, distance and lighting can make the same wound look different; they do not establish healing.</li>
+  </ul>
+  {% else %}
+  {{ empty_state('compare', 'Comparison unlocks after your 2nd photo', 'Your first photo is the baseline. Add another check-in to compare them side by side.', url_for('portal.upload', wound=wound.id), 'Upload photo', compact=True) }}
+  {% endif %}
+</section>
+
+{# ============================================================ insights + activity #}
+<div class="p-grid even hp-pair">
+  <section class="card hp-insights" id="insights">
+    <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('sparkles') }}</span><div><h2>Progress insights</h2><p>From your stored records only · not a diagnosis</p></div></div></div>
+    <div class="hp-ins-body" data-ins-body>
+      <p class="hp-ins-src"><span class="pill neutral-pill">Summary of recorded data</span></p>
+      {% for ptxt in insights.paragraphs %}<p>{{ ptxt }}</p>{% endfor %}
+    </div>
+    {% if insights.attention %}
+    <div class="hp-attn" role="note">
+      <h3>{{ icon('alert') }}Worth discussing with your care team</h3>
+      <ul>{% for a in insights.attention %}<li>{{ a }}</li>{% endfor %}</ul>
+    </div>
+    {% endif %}
+    {% if insights.missing %}
+    <div class="hp-missing"><h3>Missing or incomplete</h3><ul>{% for m in insights.missing %}<li>{{ m }}</li>{% endfor %}</ul></div>
+    {% endif %}
+    <p class="small muted hp-lim">These observations come from automatic analysis of your photos. The image analysis has not yet been validated against clinician-labelled photos, so no accuracy figure is claimed. Only your care team can judge what these changes mean.</p>
+    {% if ai_ready %}
+    <form class="hp-ai" data-ins-ai action="{{ url_for('portal.timeline_insights') }}" method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="wound_id" value="{{ wound.id }}">
+      <button class="btn small">{{ icon('sparkles') }}Write this with AI</button>
+      <span class="small muted" data-ins-status>Uses de-identified data only.</span>
+    </form>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('activity') }}</span><div><h2>Activity timeline</h2><p>Recorded events for this wound, newest first</p></div></div></div>
+    <ol class="mwd-tl hp-tl">
+      {% for e in events %}
+      <li class="{{ 'hp-more' if loop.index > 8 }}"><span class="mwd-tl-ic">{{ icon(e.icon) }}</span>
+        <div><b>{% if e.href %}<a href="{{ e.href }}">{{ e.title }}</a>{% else %}{{ e.title }}{% endif %}</b>
+          <small>{{ e.text }}</small><time datetime="{{ e.when.isoformat() }}">{{ e.when|datefmt('%d %b %Y, %H:%M') }}</time></div></li>
+      {% endfor %}
+    </ol>
+    {% if events|length > 8 %}<button type="button" class="btn ghost small" data-tl-more>Show all {{ events|length }} events</button>{% endif %}
+    <p class="small muted">Journal entries will appear here once the Daily Wound Journal is available.</p>
+  </section>
+</div>
+
+{# ============================================================ photo timeline #}
+<section class="card">
+  <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('camera') }}</span><div><h2>Photo timeline</h2><p>Every check-in in the order the photos were taken, with your notes and analysis</p></div></div>
+    <span class="mw-count">{{ history|length }} check-in{{ 's' if history|length != 1 }}</span></div>
+  <ol class="hp-photos">
+    {% for h in history|reverse %}{% set sc = h.scan %}{% set d = sc.detail %}
+    <li class="{{ 'is-latest' if loop.last }}">
+      <span class="hp-photos-dot" aria-hidden="true"></span>
+      <a class="hp-photos-img" href="{{ url_for('portal.scan', scan_id=sc.id) }}">{{ photo(sc, 'crop', 'Photo from ' ~ sc.taken_at|datefmt) }}
+        {% if loop.first %}<span class="mwd-tag base">Initial</span>{% elif loop.last %}<span class="mwd-tag">Latest</span>{% endif %}</a>
+      <div class="hp-photos-body">
+        <div class="hp-photos-head"><b>Scan {{ loop.index }} · {{ sc.taken_at|datefmt('%d %b %Y') }}</b>{% if sc.date_issue %} <span class="pill warning" title="{{ sc.date_issue }}">Date unconfirmed</span>{% endif %}<small class="muted">{{ sc.taken_at|datefmt('%H:%M') }} · uploaded {{ sc.created_at|datefmt('%d %b %Y') }}{% if sc.views %} · {{ 1 + sc.views|length }} views{% endif %}</small></div>
+        <p class="hp-photos-meas">{{ status_pill(sc) }}{% if sc.ai %}<span class="badge ai">AI reviewed</span>{% endif %}</p>
+        {% if sc.notes %}<p class="ptl-note">“{{ sc.notes }}”</p>{% endif %}
+        {% if d and d.has_symptoms %}<p class="small muted">Symptoms: {% if d.pain_score is not none %}pain {{ d.pain_score }}/10{% if d.reported %}, {% endif %}{% endif %}{% for label, val in d.reported %}{{ label|lower }} {{ 'yes' if val else 'no' }}{{ ', ' if not loop.last }}{% endfor %}{% if d.other_symptoms %} · {{ d.other_symptoms }}{% endif %}</p>{% endif %}
+        <a class="link-more" href="{{ url_for('portal.scan', scan_id=sc.id) }}">View details{{ icon('chevron-right') }}</a>
+      </div>
+    </li>
+    {% endfor %}
+  </ol>
+</section>
+{% endif %}
+
+{% if wound %}
+<div class="p-grid even">
+  {# ------------------------------------------------------------ previous AI analysis results #}
+  <section class="card">
+    <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('sparkles') }}</span><div><h2>Previous analysis results</h2><p>AI reviews of your check-ins</p></div></div></div>
+    {% if reviews %}
+    <ul class="rev">
+      {% for sc in reviews[:5] %}{% set a = sc.ai %}
+      <li><a href="{{ url_for('portal.scan', scan_id=sc.id) }}">
+        <span class="rev-head"><b>{{ sc.taken_at|datefmt }}</b>{% if sc.ai_analyzed_at %}<small class="muted">Reviewed {{ sc.ai_analyzed_at|datefmt }}</small>{% endif %}</span>
+        <span class="rev-txt">{{ a.patient_summary or a.summary }}</span>
+      </a></li>
+      {% endfor %}
+    </ul>
+    <p class="small muted">AI output, not a diagnosis.</p>
+    {% elif latest %}
+    {{ empty_state('sparkles', 'No AI reviews yet', 'Open a check-in to request a plain-language AI review of that photo.', url_for('portal.scan', scan_id=latest.id), 'Open latest check-in', compact=True) }}
+    {% else %}
+    {{ empty_state('sparkles', 'No AI reviews yet', 'AI reviews are available after your first photo.', compact=True) }}
+    {% endif %}
+  </section>
+
+  {# ------------------------------------------------------------ dressings #}
+  <section class="card" id="dressings">
+    <div class="card-head"><div class="card-title"><span class="t-ic mint">{{ icon('bandage') }}</span><div><h2>Dressings</h2><p>Scaffold applications and removals</p></div></div>
+      <a class="link-more" href="{{ url_for('portal.treatments', wound=wound.id) }}">Treatment Tracker{{ icon('chevron-right') }}</a></div>
+    {% if wound.treatments %}
+    <ul class="dress">
+      {% for t in wound.treatments|reverse %}
+      {% set bits = [('Exudate ' ~ t.exudate) if t.exudate, ('Pain ' ~ t.pain_score ~ '/10') if t.pain_score is not none, t.notes]|select|list %}
+      <li><span class="dress-dot {{ t.event }}"></span>
+        <div><b>{{ t.event|capitalize }}</b> · {{ t.applied_on|datefmt }}
+          {% if bits %}<small class="muted">{{ bits|join(' · ') }}</small>{% endif %}</div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}{{ empty_state('bandage', 'No dressings logged', 'Log each scaffold change to see it marked on your graph.', compact=True) }}{% endif %}
+    <details class="add-form"{{ ' open' if request.args.get('log') }}>
+      <summary class="btn">{{ icon('plus') }}Log dressing</summary>
+      <form method="post" action="{{ url_for('main.add_treatment', wound_id=wound.id) }}" class="form" style="margin-top:1rem">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="next" value="{{ url_for('portal.timeline', wound=wound.id) }}">
+        <input type="hidden" name="product" value="Collagen–alginate scaffold">
+        <div class="row">
+          <label>Date <input type="date" name="applied_on" value="{{ today }}" required></label>
+          <label>Event <select name="event"><option value="reapplication">New scaffold applied</option><option value="application">First scaffold applied</option><option value="removal">Scaffold removed</option></select></label>
+        </div>
+        <div class="row">
+          <label>Exudate <select name="exudate"><option value="">—</option>{% for e in exudate_levels %}<option value="{{ e }}">{{ e|capitalize }}</option>{% endfor %}</select></label>
+          <label>Pain (0–10) <input type="number" name="pain_score" min="0" max="10"></label>
+        </div>
+        <label class="check"><input type="checkbox" name="infection_signs"> Signs of infection</label>
+        <label>Notes <textarea name="notes" rows="2"></textarea></label>
+        <button class="btn primary">Save</button>
+      </form>
+    </details>
+  </section>
+</div>
+{% endif %}
+
+{# ---------- scan management dialogs #}
+<dialog class="sm-dlg sm-view-dlg" id="smView" aria-label="Photo details">
+  <button type="button" class="sm-x" data-sm-close aria-label="Close">{{ icon('x') }}</button>
+  <div class="sm-view-body" data-sm-view-body></div>
+</dialog>
+<dialog class="sm-dlg sm-confirm" id="smConfirm" aria-labelledby="smConfirmTitle">
+  <h2 id="smConfirmTitle" data-sm-title></h2>
+  <p data-sm-text></p>
+  <p class="small muted" data-sm-note hidden></p>
+  <p class="sm-err" role="alert" data-sm-err hidden></p>
+  <div class="sm-dlg-actions">
+    <button type="button" class="btn" data-sm-close>Cancel</button>
+    <button type="button" class="btn primary" data-sm-go></button>
+  </div>
+</dialog>
+<dialog class="sm-dlg sm-confirm sm-delete" id="smDelete" aria-labelledby="smDeleteTitle">
+  <h2 id="smDeleteTitle">{{ icon('trash') }}Delete photo permanently?</h2>
+  <p>Are you sure you want to permanently delete this photo? This action may remove associated clinical records and cannot always be reversed.</p>
+  <p class="small muted">If you only want it left out of your healing graph, choose “Exclude from healing tracking” instead: the photo is kept and can be restored.</p>
+  <label class="sm-check"><input type="checkbox" data-sm-ack> I understand this photo and its analysis will be permanently deleted.</label>
+  <p class="sm-err" role="alert" data-sm-err hidden></p>
+  <div class="sm-dlg-actions">
+    <button type="button" class="btn" data-sm-close>Cancel</button>
+    <button type="button" class="btn" data-sm-exclude-instead>Exclude instead</button>
+    <button type="button" class="btn danger" data-sm-go disabled>Delete permanently</button>
+  </div>
+</dialog>
+<dialog class="sm-dlg sm-confirm" id="smBlocked" aria-labelledby="smBlockedTitle">
+  <h2 id="smBlockedTitle">{{ icon('lock') }}This photo can't be deleted</h2>
+  <p data-sm-text></p>
+  <p class="small muted">You can exclude it from healing tracking instead. The photo stays in your history and no longer affects your progress calculations.</p>
+  <div class="sm-dlg-actions">
+    <button type="button" class="btn" data-sm-close>Close</button>
+    <button type="button" class="btn primary" data-sm-exclude-instead>Exclude from tracking</button>
+  </div>
+</dialog>
+
+<dialog class="lightbox" id="lightbox" aria-label="Photo viewer">
+  <form method="dialog"><button class="lb-x" aria-label="Close">{{ icon('x') }}</button></form>
+  <img id="lightboxImg" alt="">
+  <p id="lightboxCap"></p>
+</dialog>
+{% endblock %}
+{% block scripts %}
+<script>
+  WoundScan.progressChart(document.querySelector('[data-hp-chart]'));
+  WoundScan.progressPage();
+  (function () {
+    var fig = document.querySelector('[data-vtc-chart]');
+    if (fig) {
+      var tip = fig.querySelector('.vtc-tip'), svg = fig.querySelector('svg'), scroller = fig.querySelector('.vtc-scroll');
+      var show = function (dot) {
+        var fr = fig.getBoundingClientRect(), dr = dot.getBoundingClientRect();
+        tip.querySelector('i').style.background = getComputedStyle(dot).fill;
+        tip.querySelector('b').textContent = dot.dataset.tipCat;
+        tip.querySelector('strong').textContent = dot.dataset.tipVal;
+        tip.querySelector('small').textContent = dot.dataset.tipWhen;
+        tip.hidden = false;
+        var x = dr.left + dr.width / 2 - fr.left, half = tip.offsetWidth / 2;
+        x = Math.max(half + 4, Math.min(fr.width - half - 4, x));
+        tip.style.left = x + 'px';
+        tip.style.top = (dr.top - fr.top) + 'px';
+        fig.classList.add('dim');
+        fig.querySelectorAll('[data-series="' + dot.dataset.series + '"]').forEach(function (n) { n.classList.add('hl'); });
+        dot.classList.add('on');
+      };
+      var hide = function () {
+        tip.hidden = true; fig.classList.remove('dim');
+        fig.querySelectorAll('.hl, .on').forEach(function (n) { n.classList.remove('hl', 'on'); });
+      };
+      /* pointer: snap to the nearest visible point (dots are small on phones) */
+      var current = null;
+      var nearest = function (e) {
+        var best = null, bd = 28 * 28;
+        svg.querySelectorAll('.vt-dot:not(.off)').forEach(function (d) {
+          var r = d.getBoundingClientRect(), dx = r.left + r.width / 2 - e.clientX, dy = r.top + r.height / 2 - e.clientY, q = dx * dx + dy * dy;
+          if (q < bd) { bd = q; best = d; }
+        });
+        return best;
+      };
+      var track = function (e) {
+        var d = nearest(e);
+        if (d === current) return;
+        hide(); current = d; if (d) show(d);
+      };
+      svg.addEventListener('pointermove', track);
+      svg.addEventListener('pointerdown', track);
+      svg.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse') { hide(); current = null; } });
+      /* keyboard */
+      svg.querySelectorAll('.vt-dot').forEach(function (d) {
+        d.addEventListener('focus', function () { hide(); current = d; show(d); });
+        d.addEventListener('blur', function () { hide(); current = null; });
+      });
+      document.addEventListener('keydown', function (e) { if (e.key === 'Escape') { hide(); current = null; } });
+      if (scroller) { scroller.addEventListener('scroll', function () { hide(); current = null; }); }
+      document.querySelectorAll('.vtc-leg').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var on = b.getAttribute('aria-pressed') !== 'true';
+          var visible = document.querySelectorAll('.vtc-leg[aria-pressed="true"]').length;
+          if (!on && visible <= 1) return; /* keep at least one series visible */
+          b.setAttribute('aria-pressed', on ? 'true' : 'false');
+          fig.querySelectorAll('[data-series="' + b.dataset.series + '"]').forEach(function (n) {
+            n.classList.toggle('off', !on);
+            if (n.tagName.toLowerCase() === 'circle') n.setAttribute('tabindex', on ? '0' : '-1');
+          });
+          hide();
+        });
+      });
+    }
+    var more = document.querySelector('[data-vtc-more]');
+    if (more) {
+      var box = more.closest('.vtc-compare'), label = more.textContent;
+      box.classList.add('collapsed');
+      more.addEventListener('click', function () {
+        var open = box.classList.toggle('collapsed') === false;
+        more.setAttribute('aria-expanded', open ? 'true' : 'false');
+        more.textContent = open ? 'Show fewer comparisons' : label;
+      });
+    }
+  })();
+  document.querySelectorAll('[data-overlay-toggle]').forEach(function (t) {
+    t.addEventListener('change', function () {
+      document.querySelectorAll('.hp-cmp .hp-ph').forEach(function (f) {
+        var o = f.querySelector('.hp-ph-overlay'), base = f.querySelector('[data-photo]');
+        if (!o) return;
+        o.hidden = !t.checked; base.hidden = t.checked;
+      });
+    });
+  });
+  WoundScan.compare();
+  WoundScan.lightbox();
+</script>
+<script src="{{ url_for('static', filename='js/scan-manage.js') }}"></script>
+{% endblock %}

@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Register{% endblock %}
+{% block body_class %}auth{% endblock %}
+{% block backdrop %}{% include "_scaffold_bg.html" %}{% endblock %}
+{% block content %}
+<div class="auth-card card">
+  {% from "_ui.html" import logo %}
+  <div class="auth-logo">{{ logo(48) }}</div>
+  <h1 class="brand-lg">Create account</h1>
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Full name <input name="name" required autofocus></label>
+    <label>Email <input type="email" name="email" required autocomplete="username"></label>
+    <label>Password <input type="password" name="password" minlength="8" required autocomplete="new-password"></label>
+    <label class="check"><input type="checkbox" name="role" value="doctor"> I am a clinician (doctor or nurse)</label>
+    <button class="btn primary block">Register</button>
+  </form>
+  {% include "_google_signin.html" %}
+  <p class="muted center">Have an account? <a href="{{ url_for('auth.login') }}">Sign in</a></p>
+</div>
+{% endblock %}

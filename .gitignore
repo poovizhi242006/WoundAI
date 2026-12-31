@@ -1,0 +1,16 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+woundscan.db
+uploads/*
+!uploads/.gitkeep
+ml/weights/*.pt
+data/
+.env
+
+# patient data and local-only files (never push)
+*.db
+backups/
+recovery_*/
+sample_reports/
+.claude/

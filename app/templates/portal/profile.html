@@ -1,0 +1,101 @@
+{% extends "portal/base.html" %}
+{% block title %}My Profile{% endblock %}
+{% block content %}
+{% from "_ui.html" import icon %}
+{% macro wound_form() %}
+      <form method="post" class="form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="wound">
+        <label>Wound location <input name="location" placeholder="e.g. Left ankle" required></label>
+        <div class="row">
+          <label>Wound type <select name="etiology"><option value="">Not sure</option>{% for e in etiologies %}<option>{{ e }}</option>{% endfor %}</select></label>
+          <label>Onset date <input type="date" name="onset_date"></label>
+        </div>
+        <div class="form-foot"><button class="btn primary">{{ icon('plus') }}Add wound</button></div>
+      </form>
+{% endmacro %}
+<div class="pf">
+<header class="p-head">
+  <div><p class="eyebrow">Account</p><h1>My Profile</h1></div>
+</header>
+
+<section class="profile-hero">
+  <span class="avatar xl" aria-hidden="true">{{ (patient.name or '?')[:1]|upper }}</span>
+  <div class="profile-id">
+    <h2>{{ patient.name }}</h2>
+    <p>{{ icon('mail') }}{{ current_user.email }}</p>
+  </div>
+  <dl class="profile-meta">
+    <div><dt>Patient ID</dt><dd>{{ patient.mrn }}</dd></div>
+    <div><dt>Member since</dt><dd>{{ current_user.created_at|datefmt('%b %Y') }}</dd></div>
+    <div><dt>Sign-in</dt><dd>{{ 'Google' if current_user.firebase_uid else 'Email' }}</dd></div>
+  </dl>
+</section>
+
+<section class="facts">
+  <div class="fact"><span class="t-ic">{{ icon('cake') }}</span><div><span>Age</span><b>{{ patient.age if patient.age is not none else '—' }}</b></div></div>
+  <div class="fact"><span class="t-ic">{{ icon('user') }}</span><div><span>Sex</span><b>{{ patient.sex or '—' }}</b></div></div>
+  <div class="fact"><span class="t-ic">{{ icon('droplet') }}</span><div><span>Diabetes</span><b>{{ 'Yes' if patient.diabetic else 'No' }}</b></div></div>
+  <div class="fact"><span class="t-ic">{{ icon('bandage') }}</span><div><span>Wounds tracked</span><b>{{ patient.wounds|length }}</b></div></div>
+</section>
+
+<div class="p-grid even">
+  <section class="card" id="about">
+    <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('id') }}</span><div><h2>{{ 'About ' ~ patient.name if patient.relation else 'About you' }}</h2><p>{{ ('Your ' ~ patient.relation|lower ~ ' · ' if patient.relation) }}Used to personalise the healing analysis</p></div></div></div>
+    <form method="post" class="form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="profile">
+      <label>Full name <input name="name" value="{{ patient.name }}" required autocomplete="name"></label>
+      {% if patient.relation %}
+      <div class="row">
+        {% set custom_rel = patient.relation not in family_relations %}
+        <label>Relationship to you <select name="relation" data-rel-other>{% for r in family_relations %}<option {{ 'selected' if patient.relation == r or (custom_rel and r == 'Other family member') }}>{{ r }}</option>{% endfor %}</select></label>
+        <label>Age (years) <input type="number" name="age" min="0" max="120" inputmode="numeric" value="{{ patient.age if patient.age is not none else '' }}"></label>
+      </div>
+      <label class="rel-other"{{ '' if custom_rel else ' hidden' }}>Type the relationship <input name="relation_other" maxlength="30" autocomplete="off" placeholder="e.g. Cousin, Niece, Mother-in-law" value="{{ patient.relation if custom_rel and patient.relation != 'Other family member' else '' }}"></label>
+      {% endif %}
+      <div class="row">
+        <label>Date of birth{{ ' (optional)' if patient.relation }} <input type="date" name="dob" value="{{ patient.dob.isoformat() if patient.dob else '' }}"></label>
+        <label>Sex <select name="sex"><option value="">Prefer not to say</option>{% for x in ['Female','Male','Other'] %}<option {{ 'selected' if patient.sex == x }}>{{ x }}</option>{% endfor %}</select></label>
+      </div>
+      <label class="check"><input type="checkbox" name="diabetic" {{ 'checked' if patient.diabetic }}> {{ 'Has diabetes' if patient.relation else 'I have diabetes' }}</label>
+      <div class="form-foot"><button class="btn primary">{{ icon('save') }}Save changes</button></div>
+    </form>
+  </section>
+
+  <section class="card" id="wounds">
+    <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('bandage') }}</span><div><h2>My wounds</h2><p>Each wound has its own healing tracker</p></div></div></div>
+    {% if not patient.wounds %}
+    <div class="pf-empty">
+      <div class="pf-empty-visual" aria-hidden="true">
+        <div class="pf-sheet back"></div>
+        <div class="pf-sheet">
+          <div class="pf-sheet-top"><span class="pf-pin">{{ icon('map-pin') }}</span><span class="pf-line w60"></span></div>
+          <span class="pf-line"></span><span class="pf-line w80"></span><span class="pf-line w45"></span>
+        </div>
+      </div>
+      <h3>No Wounds Registered Yet</h3>
+      <p>Start your wound monitoring journey by registering your first wound. Your wound records and healing progress will appear here.</p>
+      <details class="add-form pf-add">
+        <summary class="btn primary">{{ icon('plus') }}Add Your First Wound</summary>
+        {{ wound_form() }}
+      </details>
+    </div>
+    {% else %}
+    <ul class="wound-cards">
+      {% for w in patient.wounds %}
+      <li><a class="wound-card" href="{{ url_for('portal.home', wound=w.id) }}">
+        <span class="t-ic {{ 'mint' if w.status == 'active' else '' }}">{{ icon('map-pin') }}</span>
+        <div><b>{{ w.label }}</b><small>{{ w.etiology or 'Type not set' }} · {{ w.scans|length }} photo{{ 's' if w.scans|length != 1 }}</small></div>
+        <span class="pill {{ 'good' if w.status == 'active' else 'neutral-pill' }}">{{ w.status|capitalize }}</span>
+        {{ icon('chevron-right') }}
+      </a></li>
+      {% endfor %}
+    </ul>
+    <details class="add-form">
+      <summary class="btn">{{ icon('plus') }}Add wound</summary>
+      {{ wound_form() }}
+    </details>
+    {% endif %}
+  </section>
+</div>
+</div>
+{% endblock %}

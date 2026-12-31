@@ -1,0 +1,102 @@
+{% extends "base.html" if clinician else "portal/base.html" %}
+{% block title %}Report {{ r.report_no }}{% endblock %}
+{% block content %}
+{% from "_ui.html" import icon %}
+{% set pdf = url_for('portal.report_pdf', report_id=r.id) %}
+<header class="p-head">
+  <div><p class="eyebrow">{% if clinician %}<a href="{{ url_for('main.wound_detail', wound_id=r.wound_id) }}">← {{ snap.patient.name }} · {{ snap.wound.label }}</a>{% else %}<a href="{{ url_for('portal.reports') }}">Medical Reports</a>{% endif %}</p>
+    <h1>{{ r.report_no }}</h1>
+    <p class="muted">{{ snap.wound.label }} · {{ snap.wound.code }} · version {{ r.version }} · generated {{ r.created_at|datefmt('%d %b %Y, %H:%M') }}</p></div>
+  <div class="p-head-actions">
+    <a class="btn" href="{{ pdf }}" target="_blank" rel="noopener">{{ icon('report') }}Open / print</a>
+    <a class="btn primary" href="{{ url_for('portal.report_pdf', report_id=r.id, download=1) }}">{{ icon('download') }}Download PDF</a>
+  </div>
+</header>
+
+<div class="rv-grid">
+  <section class="card rv-pdf">
+    <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('eye') }}</span><div><h2>PDF preview</h2><p>{{ filename }}</p></div></div></div>
+    <object data="{{ pdf }}#view=FitH" type="application/pdf" class="rv-frame" aria-label="Report PDF preview">
+      <div class="rv-fallback">
+        <p>Your browser can't show the PDF here (common on phones).</p>
+        <a class="btn primary" href="{{ pdf }}" target="_blank" rel="noopener">{{ icon('report') }}Open the PDF</a>
+      </div>
+    </object>
+  </section>
+
+  <aside class="rv-side">
+    <section class="card">
+      <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('shield') }}</span><div><h2>Status</h2></div></div></div>
+      {% if r.review_status == 'reviewed' %}
+      <p><span class="pill good">Clinician-reviewed</span></p>
+      <p class="small">Reviewed by <b>{{ r.reviewer_name }}</b> on {{ r.reviewed_at|datefmt('%d %b %Y, %H:%M') }}.</p>
+      {% if r.review_comments %}<p class="small note">{{ r.review_comments }}</p>{% endif %}
+      {% else %}
+      <p><span class="pill warning">Not yet reviewed</span></p>
+      <p class="small muted">This report is AI-assisted and has not been verified by a clinician. Share it with your care team for review.</p>
+      {% endif %}
+      <dl class="mwd-dl rv-dl">
+        <div><dt>Photos</dt><dd>{{ snap.counts.photos }}</dd></div>
+        <div><dt>Valid measurements</dt><dd>{{ snap.counts.valid }}</dd></div>
+        <div class="wide"><dt>Summary source</dt><dd>{{ snap.summary.source }}</dd></div>
+      </dl>
+    </section>
+
+    <section class="card">
+      <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('sparkles') }}</span><div><h2>Summary</h2><p>Not a diagnosis</p></div></div></div>
+      {% for p in snap.summary.paragraphs %}<p class="small">{{ p }}</p>{% endfor %}
+      <h3 class="rp-h3">Missing information</h3>
+      <ul class="rv-missing">{% for m in snap.missing %}<li>{{ m }}</li>{% endfor %}</ul>
+    </section>
+
+    {% if snap.med_treatment %}{% set mt = snap.med_treatment %}
+    <section class="card" id="rvMedTreat">
+      <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('pill') }}</span><div><h2>Medicine &amp; Treatment</h2><p>As saved when this version was made</p></div></div></div>
+      {% if mt.empty %}<p class="small muted">{{ mt.empty_message }}</p>
+      {% else %}{% for x in mt.summary %}<p class="small">{{ x }}</p>{% endfor %}
+      <p class="small muted">The full tables and timeline are in the PDF section “Medicine &amp; Treatment History”.</p>{% endif %}
+    </section>
+    {% endif %}
+
+    <section class="card">
+      <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('history') }}</span><div><h2>Versions</h2><p>{{ snap.wound.code }}</p></div></div></div>
+      <ul class="rv-versions">
+        {% for v in versions %}
+        <li class="{{ 'on' if v.id == r.id }}"><a href="{{ url_for('portal.report_view', report_id=v.id) }}"><b>v{{ v.version }}</b> · {{ v.report_no }}</a><small>{{ v.created_at|datefmt('%d %b %Y, %H:%M') }}</small></li>
+        {% endfor %}
+      </ul>
+      <form method="post" action="{{ url_for('portal.report_generate') }}" data-busy>
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="wound_id" value="{{ r.wound_id }}">
+        <button class="btn small">{{ icon('refresh') }}Generate new version</button>
+      </form>
+      <p class="small muted">A new version uses the latest records. This one stays unchanged.</p>
+    </section>
+
+    {% if clinician %}
+    <section class="card">
+      <div class="card-head"><div class="card-title"><span class="t-ic mint">{{ icon('check-circle') }}</span><div><h2>Clinician review</h2><p>Adds your review to this version</p></div></div></div>
+      <form method="post" action="{{ url_for('portal.report_review', report_id=r.id) }}" class="form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label>Reviewing clinician <input name="reviewer_name" value="{{ r.reviewer_name or current_user.name }}" required maxlength="120"></label>
+        <label>Comments <textarea name="review_comments" rows="4" maxlength="4000">{{ r.review_comments or '' }}</textarea></label>
+        <button class="btn primary">Save review</button>
+      </form>
+    </section>
+    <section class="card">
+      <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('pill') }}</span><div><h2>Record a prescription</h2><p>Verified; shown in the next version</p></div></div></div>
+      <form method="post" action="{{ url_for('portal.prescription_add', patient_id=r.patient_id) }}" class="form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="report_id" value="{{ r.id }}">
+        <label>Medicine <input name="name" required maxlength="120"></label>
+        <div class="row"><label>Dosage <input name="dosage"></label><label>Frequency <input name="frequency"></label></div>
+        <div class="row"><label>Duration <input name="duration"></label><label>Start date <input type="date" name="start_date"></label></div>
+        <label>Prescribing doctor <input name="prescriber" value="{{ current_user.name }}"></label>
+        <label>Instructions <input name="instructions"></label>
+        <button class="btn">Save prescription</button>
+      </form>
+    </section>
+    {% endif %}
+  </aside>
+</div>
+{% endblock %}

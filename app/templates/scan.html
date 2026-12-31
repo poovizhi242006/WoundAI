@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% from "_macros.html" import tissue_bar %}
+{% block title %}Scan {{ scan.taken_at|datefmt }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div>
+    <a class="crumb" href="{{ url_for('main.wound_detail', wound_id=scan.wound.id) }}">← {{ scan.wound.label }}</a>
+    <h1>Scan · {{ scan.taken_at|datefmt('%d %b %Y %H:%M') }}</h1>
+    <p class="muted">{{ scan.wound.patient.name }} · method <strong>{{ scan.method }}</strong> · segmentation confidence {{ ((scan.confidence or 0) * 100)|num(0) }}%</p>
+  </div>
+  <form method="post" action="{{ url_for('main.scan_delete', scan_id=scan.id) }}" data-confirm="Delete this scan and its images?">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn danger small">Delete scan</button>
+  </form>
+</div>
+{% if scan.method|review_message %}
+<ul class="alerts"><li class="alert warning"><span class="alert-icon">!</span><span><strong>Not measured:</strong> {{ scan.method|review_message }} See the tracking result and correct the outline on this photo below.</span></li></ul>
+{% endif %}
+{% if scan.confidence is not none and scan.confidence < 0.25 and scan.area_cm2 %}
+<ul class="alerts"><li class="alert warning"><span class="alert-icon">!</span><span><strong>Low confidence:</strong> check the outline. If it is wrong, correct it on this photo below.</span></li></ul>
+{% endif %}
+<div class="grid-2">
+  <figure class="card"><img class="hero-img" src="{{ url_for('main.scan_file', scan_id=scan.id, kind='image') }}" alt="Original wound photo"><figcaption>Original</figcaption></figure>
+  <figure class="card"><img class="hero-img" src="{{ url_for('main.scan_file', scan_id=scan.id, kind='overlay') }}" alt="Wound segmentation with tissue overlay"><figcaption>AI segmentation and tissue map</figcaption></figure>
+</div>
+<div class="grid-2">
+  <section class="card">
+    <h2>Measurements</h2>
+    <dl class="kv">
+      {% if scan.area_cm2 and scan.calibrated %}
+      <dt>Area</dt><dd>{{ scan.area_cm2|num(2) }} cm²</dd>
+      <dt>Perimeter</dt><dd>{{ scan.perimeter_cm|num(2) }} cm</dd>
+      <dt>Length × width</dt><dd>{{ scan.length_cm|num(2) }} × {{ scan.width_cm|num(2) }} cm</dd>
+      {% elif scan.area_cm2 %}
+      <dt>Area</dt><dd>Physical measurement unavailable: no confirmed ruler or sticker scale (the outline is shown; no size is reported)</dd>
+      {% else %}
+      <dt>Area</dt><dd>Not measured (no validated outline)</dd>
+      {% endif %}
+      <dt>Scale</dt><dd>{% if scan.calibrated %}{{ scan.px_per_cm|num(2) }} px/cm · {{ scan.scale_label }}{% else %}No confirmed scale{% endif %}</dd>
+      {% if tracking %}<dt>Analysis</dt><dd>{{ tracking.source_label }}</dd>{% endif %}
+      {% if prev %}<dt>Since previous scan</dt><dd>{% if prev.measured and scan.measured %}{% set ch = (scan.area_cm2 - prev.area_cm2) / prev.area_cm2 * 100 %}{{ '%+.1f'|format(ch) }}% ({{ prev.taken_at|datefmt }}){% else %}Not comparable: both photos need a validated outline and a confirmed scale{% endif %}</dd>{% endif %}
+      {% if baseline and baseline.id != scan.id %}<dt>Since baseline</dt><dd>{% if baseline.measured and scan.measured %}{% set chb = (scan.area_cm2 - baseline.area_cm2) / baseline.area_cm2 * 100 %}{{ '%+.1f'|format(chb) }}% ({{ baseline.taken_at|datefmt }}){% else %}Not comparable: both photos need a validated outline and a confirmed scale{% endif %}</dd>{% endif %}
+      <dt>Photo taken</dt><dd>{{ scan.taken_at|datefmt('%d %b %Y, %H:%M') }}{% if scan.date_issue %} <span class="pill warning" title="{{ scan.date_issue }}">Date unconfirmed</span>{% endif %}</dd>
+      <dt>Uploaded</dt><dd>{{ scan.created_at|datefmt('%d %b %Y, %H:%M') if scan.created_at else '—' }}</dd>
+    </dl>
+    {% if scan.notes %}<p class="note">{{ scan.notes }}</p>{% endif %}
+  </section>
+  <section class="card">
+    <h2>Tissue composition</h2>
+    {{ tissue_bar(scan) }}
+    <p class="small muted">Estimated from colour: red = granulation, yellow = slough, black = necrotic, pink/other = epithelial or mixed tissue.</p>
+  </section>
+</div>
+{% set back = url_for('main.scan_detail', scan_id=scan.id) %}
+{% include "_tracking.html" %}
+{% include "_checkin_photos.html" %}
+{% include "_ai_panel.html" %}
+{% endblock %}
+{% block scripts %}<script>WoundScan.correctTool(); WoundScan.scaleTool(); WoundScan.aiPanel();</script>{% endblock %}

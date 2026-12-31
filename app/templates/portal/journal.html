@@ -1,0 +1,263 @@
+{% extends "portal/base.html" %}
+{% block title %}Daily Wound Journal{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/journal.css') }}">{% endblock %}
+{% block content %}
+{% from "_ui.html" import icon, empty_state %}
+{% from "portal/_journal_ui.html" import entry_card, state_chip, pain_badge, STATE_SYM %}
+{% set W = {'wound': wound.id} if wound else {} %}
+<div class="jr">
+<header class="p-head">
+  <div><p class="eyebrow">Wound care</p><h1>Daily Wound Journal</h1>
+    <p class="muted">Your own record of how your wound feels and looks each day, in your words.</p></div>
+  {% if patient and patient.wounds %}
+  <div class="p-head-actions">
+    {% if patient.wounds|length > 1 %}
+    <form method="get" class="wound-switch"><input type="hidden" name="tab" value="{{ tab }}">
+      <label class="sr-only" for="jrWound">Wound</label>
+      <select id="jrWound" name="wound" onchange="this.form.submit()"><option value="all">All wounds</option>
+        {% for w in patient.wounds %}<option value="{{ w.id }}" {{ 'selected' if wound and w.id == wound.id }}>{{ w.label }}{{ ' (healed)' if w.status == 'healed' }}</option>{% endfor %}</select>
+    </form>{% endif %}
+    {# Overview has "Write today's entry" and My journey its own "New entry": the header button is only for the other tabs #}
+    {% if tab not in ('overview', 'journey') %}<a class="btn primary" href="{{ url_for('journal.new', **W) }}">{{ icon('plus') }}New entry</a>{% endif %}
+  </div>{% endif %}
+</header>
+
+{% if not patient or not patient.wounds %}
+<section class="card">{{ empty_state('book', 'No wounds yet', 'Add your wound first. Then you can write about it each day.', url_for('portal.welcome'), 'Set up your wound') }}</section>
+{% else %}
+
+<nav class="jr-tabs" aria-label="Journal sections">
+  {% for key, label, ic in [('overview', 'Overview', 'dashboard'), ('journey', 'My journey', 'history'), ('trends', 'Experience trends', 'activity'), ('review', 'Share with my doctor', 'report')] %}
+  <a href="{{ url_for('portal.journal', tab=key, **W) }}" class="jr-tab{{ ' active' if tab == key }}" {{ 'aria-current=page' if tab == key }}>{{ icon(ic) }}<span>{{ label }}</span></a>
+  {% endfor %}
+</nav>
+
+{# ============================================================ OVERVIEW #}
+{% if tab == 'overview' %}
+<section class="jr-hero">
+  <div class="jr-hero-text">
+    <p class="jr-hero-kicker">{{ today|datefmt('%A, %d %B %Y') }}</p>
+    <h2>Every day tells a part of your healing journey.</h2>
+    <ul class="jr-today">
+      {% for w, es in ov.today %}
+      <li>{% if es %}<span class="jr-dot done" aria-hidden="true"></span><span><b>{{ w.label }}</b>: checked in today{{ ' (' ~ es|length ~ ' entries)' if es|length > 1 }}</span>
+          <a href="{{ url_for('journal.view', eid=es[0].id) }}">View</a>
+        {% else %}<span class="jr-dot" aria-hidden="true"></span><span><b>{{ w.label }}</b>: no entry yet today</span>
+          <a href="{{ url_for('journal.new', wound=w.id) }}">Check in</a>{% endif %}</li>
+      {% endfor %}
+    </ul>
+  </div>
+  <div class="jr-hero-act">
+    <a class="btn primary lg" href="{{ url_for('journal.new', **W) }}">{{ icon('plus') }}Write today's entry</a>
+    <a class="btn ghost" href="{{ url_for('journal.new', voice=1, **W) }}">{{ icon('mic') }}Speak instead of typing</a>
+  </div>
+</section>
+
+<div class="kpis jr-kpis">
+  {% for ic, cls, label, num, sub in [
+      ('book', 'violet', 'Journal entries', ov.n_entries, (ov.n_drafts ~ ' draft' ~ ('s' if ov.n_drafts != 1 else '') ~ ' not counted') if ov.n_drafts else 'Saved entries'),
+      ('sparkles', 'mint', 'Check-in streak', ov.streak, ('day' if ov.streak == 1 else 'days') ~ ' in a row'),
+      ('eye', 'amber', 'Recent observations', ov.n_recent_obs, 'Last 7 days · ' ~ ov.n_week ~ ' entr' ~ ('y' if ov.n_week == 1 else 'ies')),
+      ('camera', 'rose', 'Photos in journal', ov.n_photos, 'Attached to entries'),
+      ('calendar', 'violet', 'Last check-in', ov.last.entry_date|datefmt if ov.last else '—', ov.last.wound.label if ov.last else 'No entries yet')] %}
+  <div class="kpi"><div class="kpi-top"><span class="kpi-ic {{ cls }}">{{ icon(ic) }}</span></div>
+    <div><span class="kpi-label">{{ label }}</span><span class="kpi-num{{ ' sm' if loop.last }}">{{ num }}</span><span class="kpi-sub">{{ sub }}</span></div></div>
+  {% endfor %}
+</div>
+
+<div class="jr-grid">
+  <section class="card">
+    <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('book') }}</span><div><h2>Recent entries</h2><p>Newest first</p></div></div>
+      <a class="btn small ghost" href="{{ url_for('portal.journal', tab='journey', **W) }}">See your journey</a></div>
+    {% if ov.recent %}<div class="jr-list">{% for e in ov.recent %}{{ entry_card(e, states, not wound, True) }}{% endfor %}</div>
+    {% else %}{{ empty_state('book', 'Your journal is empty', 'Write your first entry. It only takes a minute, and you can speak instead of typing.', url_for('journal.new', **W), 'Start your journal') }}{% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-head"><div class="card-title"><span class="t-ic amber">{{ icon('eye') }}</span><div><h2>What you noticed recently</h2><p>Patient-reported, not a medical assessment</p></div></div></div>
+    {% if ov.recent_obs %}
+    <ul class="jr-obs-list">
+      {% for e in ov.recent_obs %}
+      <li><a href="{{ url_for('journal.view', eid=e.id) }}"><b>{{ e.entry_date|datefmt }}</b>{{ ' · ' ~ e.wound.label if not wound }}</a>
+        {% if e.reported %}<div class="jr-chips">{% for k, label, s, sl in e.reported %}{{ state_chip(label, s, states) }}{% endfor %}</div>{% endif %}
+        {% if e.observation %}<p>{{ e.observation|truncate(160) }}</p>{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% else %}{{ empty_state('eye', 'No observations yet', 'Changes you notice, like redness or itching, will show here.', '', '', True) }}{% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-head"><div class="card-title"><span class="t-ic rose">{{ icon('camera') }}</span><div><h2>Photo diary</h2><p>Latest photos attached to entries</p></div></div>
+      <a class="btn small ghost" href="{{ url_for('portal.upload', **W) }}">{{ icon('upload') }}Upload a photo</a></div>
+    {% if ov.photos %}
+    <div class="jr-photo-grid">
+      {% for e, ph in ov.photos %}
+      <a class="jr-photo" href="{{ url_for('journal.view', eid=e.id) }}">
+        <img src="{{ url_for('main.scan_file', scan_id=ph.scan_id, kind='image') }}" alt="Wound photo taken {{ ph.scan.taken_at|datefmt }}" loading="lazy">
+        <span><b>Taken {{ ph.scan.taken_at|datefmt }}</b><small>Journal {{ e.entry_date|datefmt }}</small></span></a>
+      {% endfor %}
+    </div>
+    {% else %}{{ empty_state('camera', 'No photos in your journal', 'When you write an entry you can attach one of your wound photos, or take a new one.', '', '', True) }}{% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-head"><div class="card-title"><span class="t-ic mint">{{ icon('alarm') }}</span><div><h2>Care Reminders</h2><p>Your open reminders for the next 14 days</p></div></div>
+      <a class="btn small ghost" href="{{ url_for('portal.reminders') }}">Open</a></div>
+    {% if ov.reminders %}
+    <ul class="jr-mini">{% for r in ov.reminders %}<li><div><b>{{ r.title }}</b><small>{{ r.due_on|datefmt }}{{ ' at ' ~ r.due_time if r.due_time }} · {{ r.kind_label }}</small></div>
+      {% set st = r.state(ov.rem_now) %}<span class="pill {{ 'warning' if st in ('awaiting', 'due') else 'neutral' }}">{{ r.label(ov.rem_now) }}</span></li>{% endfor %}</ul>
+    {% else %}<p class="muted jr-small">No open reminders.</p>{% endif %}
+    <form method="post" action="{{ url_for('care.reminder_add') }}" class="jr-rem-add">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ request.full_path.rstrip('?') }}">
+      <input type="hidden" name="kind" value="other"><input type="hidden" name="title" value="Daily journal check-in">
+      {% if wound %}<input type="hidden" name="wound_id" value="{{ wound.id }}">{% endif %}
+      {% if ui and ui.reminder_time %}<input type="hidden" name="due_time" value="{{ ui.reminder_time }}">{% endif %}
+      <label>Remind me to write in my journal on <input type="date" name="due_on" value="{{ (today + timedelta(days=1)).isoformat() }}" min="{{ today.isoformat() }}" required></label>
+      <button class="btn small">{{ icon('alarm') }}Add reminder</button>
+    </form>
+  </section>
+</div>
+
+{% if ov.recent %}
+<section class="card">
+  <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('history') }}</span><div><h2>Your journey so far</h2><p>A quick look at your latest days</p></div></div></div>
+  <ol class="jr-strip">
+    {% for e in ov.recent|reverse %}
+    <li class="{{ 'draft' if e.is_draft }}"><a href="{{ url_for('journal.edit' if e.is_draft else 'journal.view', eid=e.id) }}">
+      <span class="jr-strip-dot{{ ' has-pain p' ~ e.pain if e.pain is not none }}">{{ e.pain if e.pain is not none else '·' }}</span>
+      <b>{{ e.entry_date|datefmt('%d %b') }}</b><small>{{ 'Draft' if e.is_draft else (e.reported|length ~ ' noted') if e.reported else 'Entry' }}</small></a></li>
+    {% endfor %}
+  </ol>
+  <p class="jr-small muted">Numbers are the pain level you recorded (0–10). “·” means no pain level was written; it is not counted as zero.</p>
+</section>
+{% endif %}
+
+{# ============================================================ JOURNEY #}
+{% elif tab == 'journey' %}
+<form method="get" class="card jr-filters" role="search">
+  <input type="hidden" name="tab" value="journey">{% if wound %}<input type="hidden" name="wound" value="{{ wound.id }}">{% endif %}
+  <label>Search<input type="search" name="q" value="{{ q }}" placeholder="Words in your entries"></label>
+  <label>Showing<select name="symptom">
+    <option value="">All entries</option>
+    {% for k, l in trend_items %}<option value="{{ k }}" {{ 'selected' if symptom == k }}>{{ l }} reported</option>{% endfor %}
+    {% for k, l in [('pain', 'Pain recorded'), ('concerns', 'Concerns or questions'), ('photos', 'With photos'), ('voice', 'Voice entries')] %}<option value="{{ k }}" {{ 'selected' if symptom == k }}>{{ l }}</option>{% endfor %}
+  </select></label>
+  <label>From<input type="date" name="from" value="{{ f_start.isoformat() if f_start }}"></label>
+  <label>To<input type="date" name="to" value="{{ f_end.isoformat() if f_end }}"></label>
+  <div class="jr-filter-btns"><button class="btn small primary">{{ icon('search') }}Apply</button><a class="btn small ghost" href="{{ url_for('portal.journal', tab='journey', **W) }}">Clear</a></div>
+</form>
+<section class="card">
+  <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('history') }}</span><div><h2>My wound journey</h2>
+    <p>Your entries by date, newest first{{ '. Treatment and dressing events are shown as reference points' if not q and not symptom }}</p></div></div>
+    <a class="btn small primary" href="{{ url_for('journal.new', **W) }}">{{ icon('plus') }}New entry</a></div>
+  {% set n_entries = items|selectattr('kind', 'equalto', 'entry')|list|length %}
+  {% if n_entries %}
+  <ol class="jr-tl">
+    {% for it in items %}
+    {% set d = it.at.date() %}
+    {% if loop.first or d != loop.previtem.at.date() %}<li class="jr-tl-day">{{ it.at|datefmt('%A, %d %B %Y') }}</li>{% endif %}
+    {% if it.kind == 'entry' %}<li class="jr-tl-item">{{ entry_card(it.entry, states, not wound) }}</li>
+    {% else %}<li class="jr-tl-ctx">{{ icon('heart-pulse') }}<span><b>{{ it.title }}</b>{{ ' · ' ~ it.detail if it.detail }}{{ ' · ' ~ it.wound.label if not wound }}<small>From Treatment Tracker, for reference</small></span><a href="{{ it.link }}">Open</a></li>{% endif %}
+    {% endfor %}
+  </ol>
+  {% elif q or symptom or f_start or f_end %}{{ empty_state('search', 'No entries match', 'Try other words or clear the filters.', url_for('portal.journal', tab='journey', **W), 'Clear filters') }}
+  {% else %}{{ empty_state('history', 'Your journey starts with your first entry', 'Each entry you write appears here in date order.', url_for('journal.new', **W), 'Write an entry') }}{% endif %}
+</section>
+
+{# ============================================================ TRENDS #}
+{% elif tab == 'trends' %}
+<form method="get" class="card jr-filters">
+  <input type="hidden" name="tab" value="trends">{% if wound %}<input type="hidden" name="wound" value="{{ wound.id }}">{% endif %}
+  <label>From<input type="date" name="from" value="{{ f_start.isoformat() if f_start }}"></label>
+  <label>To<input type="date" name="to" value="{{ f_end.isoformat() if f_end }}"></label>
+  <div class="jr-filter-btns"><button class="btn small primary">{{ icon('refresh') }}Update</button><a class="btn small ghost" href="{{ url_for('portal.journal', tab='trends', **W) }}">All dates</a></div>
+</form>
+<p class="jr-label">{{ icon('user') }}Everything on this page is <b>patient-reported</b>: what you wrote in your journal. It is not an AI measurement or a medical assessment. Wound size is on <a href="{{ url_for('portal.timeline', **W) }}">Healing Progress</a>.</p>
+
+<section class="card">
+  <div class="card-head"><div class="card-title"><span class="t-ic rose">{{ icon('activity') }}</span><div><h2>Pain you recorded</h2><p>Each point is one journal entry (0 = no pain, 10 = worst). Days without an entry are left as gaps.</p></div></div></div>
+  {% if series.points %}
+  <div class="jr-chart-wrap">
+    <div id="painChart" class="jr-chart" role="img" aria-label="Pain levels you recorded over time. A table with the same values follows."></div>
+    <aside id="painDetail" class="jr-detail" aria-live="polite"><p class="muted">Select a point to see that day's entry.</p></aside>
+  </div>
+  <div class="jr-legend" aria-hidden="true"><span><i class="lg-pain"></i>Pain level (patient-reported)</span><span><i class="lg-gap"></i>No entry between these days</span><span><i class="lg-photo"></i>Wound photo taken</span></div>
+  <details class="jr-table"><summary>Show as a table</summary><div class="table-wrap"><table><thead><tr><th>Date</th><th>Pain</th><th>Wound</th><th>Description</th></tr></thead><tbody>
+    {% for p in series.points|reverse %}<tr><td><a href="{{ p.url }}">{{ p.date }}</a></td><td>{{ p.pain }}/10</td><td>{{ p.wound }}</td><td>{{ p.desc or '—' }}</td></tr>{% endfor %}</tbody></table></div></details>
+  <script type="application/json" id="painData">{{ series|tojson }}</script>
+  {% else %}{{ empty_state('activity', 'No pain levels recorded yet', 'When you choose a pain level in an entry, it appears here. Entries without a pain level are not shown as zero.', url_for('journal.new', **W), 'Write an entry', True) }}{% endif %}
+</section>
+
+<section class="card">
+  <div class="card-head"><div class="card-title"><span class="t-ic amber">{{ icon('layers') }}</span><div><h2>Symptom history</h2><p>What you reported in each entry (latest 30 entries)</p></div></div></div>
+  {% if history.rows %}
+  <div class="jr-legend jr-state-legend">{% for s in ['present', 'increased', 'improved', 'absent', 'unsure'] %}<span class="s-{{ s }}"><i>{{ STATE_SYM[s] }}</i>{{ states[s] }}</span>{% endfor %}<span><i class="blank"></i>Not answered</span></div>
+  <div class="jr-heat-wrap"><table class="jr-heat">
+    <thead><tr><th scope="col">Reported</th>{% for e in history.cols %}<th scope="col"><a href="{{ url_for('journal.view', eid=e.id) }}" title="{{ e.entry_date|datefmt }}{{ ' · ' ~ e.wound.label if not wound }}">{{ e.entry_date.strftime('%d') }}<small>{{ e.entry_date.strftime('%b') }}</small></a></th>{% endfor %}</tr></thead>
+    <tbody>{% for r in history.rows %}<tr><th scope="row">{{ r.label }}<small>{{ r.n_present }}×</small></th>
+      {% for c in r.cells %}<td class="s-{{ c or 'none' }}" {% if c %}title="{{ r.label }}: {{ states[c] }}"{% endif %}>{{ STATE_SYM[c] if c else '' }}<span class="sr-only">{{ states[c] if c else 'not answered' }}</span></td>{% endfor %}</tr>{% endfor %}
+      {% if history.discomfort %}<tr><th scope="row">Discomfort</th>{% for c in history.discomfort %}<td class="d-{{ c or 'none' }}" title="{{ discomfort[c] if c else 'Not answered' }}">{{ discomfort[c][0] if c else '' }}</td>{% endfor %}</tr>{% endif %}
+    </tbody></table></div>
+  <p class="jr-small muted">▲ and ▼ are how <i>you</i> compared it with before. They are not a judgement that the wound is getting better or worse. Discomfort: N none · M mild / moderate · S severe.</p>
+  {% else %}{{ empty_state('layers', 'No symptoms recorded yet', 'Changes you mark in your entries (redness, swelling, itching and so on) will build up here.', '', '', True) }}{% endif %}
+</section>
+
+<section class="card">
+  <div class="card-head"><div class="card-title"><span class="t-ic mint">{{ icon('note') }}</span><div><h2>Your experience in words</h2><p><span class="pill neutral">{{ icon('user') }}Patient-reported summary</span></p></div></div></div>
+  <ul class="jr-summary">{% for line in summary %}<li>{{ line }}</li>{% endfor %}</ul>
+  <p class="jr-small muted">Made automatically from your saved entries only. It does not interpret symptoms or say whether your wound is healing.</p>
+</section>
+
+{# ============================================================ REVIEW / SHARE #}
+{% elif tab == 'review' %}
+<form method="get" class="card jr-filters no-print">
+  <input type="hidden" name="tab" value="review">{% if wound %}<input type="hidden" name="wound" value="{{ wound.id }}">{% endif %}
+  <label>From<input type="date" name="from" value="{{ f_start.isoformat() if f_start }}"></label>
+  <label>To<input type="date" name="to" value="{{ f_end.isoformat() if f_end }}"></label>
+  <div class="jr-filter-btns"><button class="btn small primary">{{ icon('refresh') }}Update</button>
+    <a class="btn small ghost" href="{{ url_for('journal.summary_pdf', wound=wound.id if wound else none, **{'from': f_start.isoformat() if f_start else none, 'to': f_end.isoformat() if f_end else none}) }}" download>{{ icon('download') }}Download PDF</a></div>
+</form>
+<section class="card no-print jr-share">
+  <span class="t-ic mint">{{ icon('shield') }}</span>
+  <div><b>Sharing with your doctor</b><p>Show or print this page at your appointment, or include your journal in a <a href="{{ url_for('portal.reports') }}">Medical Report</a> (its PDF now has a “Patient-Reported Daily Wound Journal” section). Nothing is sent to anyone automatically and no public link is created.</p></div>
+</section>
+<section class="card jr-review">
+  <header class="jr-review-head"><div><h2>Patient-Reported Daily Wound Journal</h2>
+    <p>{{ wound.label if wound else 'All wounds' }} · {{ f_start|datefmt if f_start else 'All entries' }} – {{ (f_end or today)|datefmt }} · {{ entries|length }} entr{{ 'y' if entries|length == 1 else 'ies' }}</p></div>
+    <span class="pill neutral">{{ icon('user') }}Patient-reported · not clinician-verified</span></header>
+
+  <h3>Summary</h3>
+  <ul class="jr-summary">{% for line in summary %}<li>{{ line }}</li>{% endfor %}</ul>
+
+  <h3>Important concerns and questions</h3>
+  {% if concerns %}<ul class="jr-concerns">{% for e in concerns %}<li><b>{{ e.entry_date|datefmt }}{{ ' · ' ~ e.wound.label if not wound }}</b>
+    {% if e.concerning %}<span class="pill warning">Noted: {{ e.concerning|join(', ') }}</span>{% endif %}
+    {% if e.concerns %}<p><i>Worry:</i> {{ e.concerns }}</p>{% endif %}{% if e.doctor_questions %}<p><i>For the doctor:</i> {{ e.doctor_questions }}</p>{% endif %}</li>{% endfor %}</ul>
+  {% else %}<p class="muted">No concerns or questions were written in this period.</p>{% endif %}
+
+  <h3>Pain history</h3>
+  {% if series.points %}<p class="jr-painrow">{% for p in series.points %}<span title="{{ p.date }}">{{ p.date[5:] }}: <b>{{ p.pain }}</b></span>{% endfor %}</p>
+  {% else %}<p class="muted">No pain levels were recorded in this period.</p>{% endif %}
+
+  <h3>Daily entries</h3>
+  {% if entries %}
+  <div class="table-wrap"><table class="jr-review-table"><thead><tr><th>Date</th>{% if not wound %}<th>Wound</th>{% endif %}<th>Pain</th><th>Reported</th><th>Observation</th><th>Photos</th><th>Voice</th></tr></thead><tbody>
+    {% for e in entries %}<tr><td>{{ e.entry_date|datefmt }}{{ ' ' ~ e.entry_time if e.entry_time }}</td>{% if not wound %}<td>{{ e.wound.label }}</td>{% endif %}
+      <td>{{ (e.pain ~ '/10') if e.pain is not none else '—' }}</td>
+      <td>{% for k, label, s, sl in e.answered() %}{{ label }}: {{ sl|lower }}{{ '; ' if not loop.last }}{% endfor %}{{ '—' if not e.answered() }}{{ ('; discomfort ' ~ discomfort[e.discomfort]|lower) if e.discomfort }}</td>
+      <td>{{ e.observation or '—' }}</td>
+      <td>{% for ph in e.photos %}<a href="{{ url_for('portal.scan', scan_id=ph.scan_id) }}"><img class="jr-review-thumb" src="{{ url_for('main.scan_file', scan_id=ph.scan_id, kind='image') }}" alt="Photo taken {{ ph.scan.taken_at|datefmt }}"></a>{% else %}—{% endfor %}</td>
+      <td>{{ 'Recording' if e.audio_path else 'Dictated' if e.voice_used else '—' }}</td></tr>{% endfor %}
+  </tbody></table></div>
+  {% else %}<p class="muted">No journal entries in this period.</p>{% endif %}
+
+  <h3>Clinician-verified information</h3>
+  {% if clinician %}<ul>{% for r in clinician %}<li>Report {{ r.report_no }} reviewed by {{ r.reviewer_name or 'a clinician' }} on {{ r.reviewed_at|datefmt }}{{ ': ' ~ r.review_comments if r.review_comments }}</li>{% endfor %}</ul>
+  {% else %}<p class="muted">No clinician review has been recorded. Journal entries above have not been checked by a clinician.</p>{% endif %}
+  <p class="jr-small muted">Journal entries are the patient's own observations. They are not a diagnosis, and a missing entry does not mean there were no symptoms.</p>
+</section>
+{% endif %}
+{% endif %}
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/journal.js') }}"></script>{% endblock %}

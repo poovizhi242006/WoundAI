@@ -1,0 +1,167 @@
+{% extends "portal/base.html" %}
+{% block title %}Week {{ week }} result{% endblock %}
+{% block content %}
+{% from "_ui.html" import icon %}
+{% from "portal/_photo_menu.html" import photo_menu, delete_dialog %}
+<header class="p-head">
+  <div>
+    <a class="crumb" href="{{ url_for('portal.home', wound=wound.id) }}">← Overview</a>
+    <h1>Your photo results</h1>
+    <p class="muted">Week {{ week }} · photo taken {{ scan.taken_at|datefmt('%d %b %Y') }}</p>
+  </div>
+  <div class="p-head-actions">
+    <a class="btn" href="{{ url_for('main.report', wound_id=wound.id) }}" target="_blank" rel="noopener">{{ icon('report') }}Report</a>
+    <a class="btn primary" href="{{ url_for('portal.upload', wound=wound.id) }}">{{ icon('camera') }}New photo</a>
+  </div>
+</header>
+
+{% set found = (scan.area_cm2 or 0) > 0 %}
+{% if scan.excluded_from_tracking %}
+<div class="hp-callout" role="note" style="margin-bottom:1rem">{{ icon('info') }}<span><b>Excluded from healing tracking</b>{% if scan.excluded_at %} on {{ scan.excluded_at|datefmt }}{% endif %}. This photo and its analysis are kept, but it is not used for your healing graph, area change or comparisons. You can restore it from the ⋮ menu on <a href="{{ url_for('portal.timeline', wound=wound.id) }}#scan-row-{{ scan.id }}">Healing Progress</a>.</span></div>
+{% endif %}
+<div class="res-grid">
+  <section class="card viewer" id="viewer">
+    <div class="card-head">
+      <div class="card-title"><span class="t-ic">{{ icon('eye') }}</span><h2>{{ 'Wound outline' if found else 'Your photo' }}</h2>
+        {{ photo_menu(scan, wound.label ~ ' · ' ~ scan.taken_at|datefmt('%d %b %Y, %H:%M'),
+                      'The next photo from this check-in will become its main photo.' if scan.views else '') }}</div>
+      {% if found %}
+      <div class="seg" role="tablist" aria-label="Image view">
+        <button type="button" class="seg-btn active" data-src="{{ url_for('main.scan_file', scan_id=scan.id, kind='zoom') }}" role="tab" aria-selected="true">Isolated</button>
+        <button type="button" class="seg-btn" data-src="{{ url_for('main.scan_file', scan_id=scan.id, kind='overlay') }}" role="tab" aria-selected="false">Outline</button>
+        <button type="button" class="seg-btn" data-src="{{ url_for('main.scan_file', scan_id=scan.id, kind='tissuezoom') }}" role="tab" aria-selected="false">Tissue map</button>
+        <button type="button" class="seg-btn" data-src="{{ url_for('main.scan_file', scan_id=scan.id, kind='isolated') }}" role="tab" aria-selected="false">Full frame</button>
+        <button type="button" class="seg-btn" data-src="{{ url_for('main.scan_file', scan_id=scan.id, kind='image') }}" role="tab" aria-selected="false">Original</button>
+        <button type="button" class="seg-btn" data-src="{{ url_for('main.scan_file', scan_id=scan.id, kind='mask') }}" role="tab" aria-selected="false">Mask</button>
+      </div>
+      {% endif %}
+    </div>
+    <div class="viewer-stage"><img id="viewerImg" src="{{ url_for('main.scan_file', scan_id=scan.id, kind='zoom' if found else 'image') }}" alt="{{ 'Isolated view of the wound' if found else 'Your photo (the wound could not be outlined)' }}"></div>
+    {% if found %}<p class="small muted">The line shows the wound edge we found. If it looks wrong, choose <a href="#correct" data-open="correct">Review or edit the outline</a> below; otherwise there is nothing more to do.</p>{% endif %}
+    <p class="small muted" id="viewerCap" hidden></p>
+  </section>
+
+  <aside class="res-side">
+    {% set d = scan.detail %}
+    {% set closure = tracking and tracking.state == 'possible-closure' %}
+    <section class="card res-sum" id="summary" aria-labelledby="sumT">
+      <div class="card-head"><div class="card-title"><span class="t-ic {{ '' if found else 'amber' }}">{{ icon('check-circle' if found else 'alert') }}</span>
+        <h2 id="sumT">{{ 'Wound found' if found else ('Possible wound closure' if closure else "We couldn't outline the wound") }}</h2></div></div>
+      {% if wound_check %}
+      <div class="wound-check" id="woundCheck">
+        <p class="wc-q"><b>Is this your {{ wound.label|lower }}?</b></p>
+        <p class="small muted">We couldn't match this photo to your earlier photos of this wound by ourselves. This often happens when the angle or light is different. Please tell us so your progress stays correct.</p>
+        <form method="post" action="{{ url_for('portal.scan_wound_check', scan_id=scan.id) }}" class="wc-actions">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <button class="btn primary" name="action" value="same">{{ icon('check') }}Yes, same wound</button>
+        </form>
+        <details class="wc-other"><summary>No, it's a different wound</summary>
+          <form method="post" action="{{ url_for('portal.scan_wound_check', scan_id=scan.id) }}" class="wc-move">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="move">
+            <fieldset><legend class="small">Which wound is in this photo?</legend>
+              {% for w in other_wounds %}<label class="wc-opt check"><input type="radio" name="target" value="{{ w.id }}"{{ ' checked' if loop.first }}> {{ w.label }}</label>{% endfor %}
+              <label class="wc-opt check"><input type="radio" name="target" value="new"{{ ' checked' if not other_wounds }}> A new wound</label>
+              <label class="wc-new small">Where is the new wound? <input type="text" name="location" maxlength="120" placeholder="e.g. Left ankle"></label>
+            </fieldset>
+            <button class="btn">{{ icon('upload') }}Move this photo</button>
+            <p class="small muted">The photo and its results are moved, not copied. Nothing is deleted.</p>
+          </form>
+        </details>
+      </div>
+      {% endif %}
+      <ul class="sum-list">
+        <li><span>Photo quality</span>
+          {% if d and d.quality %}<b><span class="pill {{ {'good': 'good', 'warn': 'warning', 'poor': 'warning'}[d.quality.overall] }}">{{ d.quality.title }}</span></b>
+          {% else %}<b class="mw-na">Not checked</b>{% endif %}</li>
+        <li><span>Wound outline</span><b>{% if found %}{% if scan.confidence is not none %}{% set c = scan.confidence %}Found automatically · {{ 'high' if c >= 0.8 else 'medium' if c >= 0.6 else 'low' }} confidence ({{ (c * 100)|num(0) }}%){% elif tracking and tracking.source == 'patient-trace' %}Traced by you (not an AI detection){% else %}Marked by hand (not an AI detection){% endif %}{% else %}Not found{% endif %}</b></li>
+        <li><span>Size</span>
+          {% if found and scan.calibrated %}<b class="sum-size">{{ scan.area_cm2|num(2) }} cm²{% if scan.length_cm %} <small class="muted">{{ scan.length_cm|num(1) }} × {{ scan.width_cm|num(1) }} cm</small>{% endif %}</b>
+          {% else %}<b class="sum-na">Physical measurement unavailable – no verified scale detected.</b>{% endif %}</li>
+        {% if found and scan.calibrated %}
+          {% if prev and prev.measured and scan.measured %}{% set ch = (scan.area_cm2 - prev.area_cm2) / prev.area_cm2 * 100 %}
+          <li><span>Since previous measured photo</span><b>{{ '%+.1f'|format(ch) }}%</b></li>{% endif %}
+        {% endif %}
+        <li><span>Compared with earlier photos</span><b>{% if compare and compare.messages %}{% set vis = compare.messages|selectattr('kind', 'in', ['measured', 'visual', 'closure'])|list %}{{ (vis or compare.messages)[0].text }}{% if compare.messages|length > 1 %} <a href="#tracking" class="small">More</a>{% endif %}{% elif found %}This is the first photo we can compare from.{% else %}Not compared: no outline in this photo.{% endif %}</b></li>
+      </ul>
+      {% if found %}
+        {% if not scan.calibrated %}<p class="small muted">The outline and photo check are still saved and used to compare how the wound looks. A size needs a real ruler or measuring sticker in the photo.</p>{% endif %}
+        <div class="sum-actions">
+          <a class="btn" href="#correct" data-open="correct">{{ icon('crosshair') }}Review or edit the outline</a>
+          {% if not scan.calibrated %}<a class="btn ghost" href="#scale" data-open="scale">{{ icon('ruler') }}Add a ruler scale</a>{% endif %}
+        </div>
+      {% elif closure %}
+        <p>No open wound was found where it was in your earlier photo. This may mean it has closed, but only your doctor or nurse can confirm that.</p>
+      {% else %}
+        <p class="review-why">{{ scan.method|review_message_plain or "We couldn't clearly see where the wound's edges are in this photo." }}</p>
+        <p class="small">Your photo is saved. No size was recorded, and this is not counted as a healed wound.</p>
+        <div class="sum-actions">
+          <a class="btn primary" href="#correct" data-open="correct">{{ icon('crosshair') }}Show us where the wound is</a>
+          <a class="btn" href="{{ url_for('portal.upload', wound=wound.id) }}">{{ icon('camera') }}Take a new photo</a>
+        </div>
+        <p class="small muted">If it still can't be outlined, your care team can measure it for you.</p>
+      {% endif %}
+      <p class="small muted sum-ai">{{ icon('info') }}These are automatic AI results, not a diagnosis. Your doctor or nurse decides what they mean for your care.</p>
+    </section>
+    {% if found %}
+    <section class="card">
+      <div class="card-head"><div class="card-title"><span class="t-ic rose">{{ icon('layers') }}</span><div><h2>Tissue colours</h2><p>AI estimate from colour · not a diagnosis</p></div></div></div>
+      <div class="tissue" role="img" aria-label="Tissue colour estimate">
+        {% for key, cls in [('granulation_pct','gran'),('slough_pct','slough'),('necrotic_pct','necro'),('epithelial_pct','epi')] %}{% if scan[key] %}<span class="{{ cls }}" style="flex-grow: {{ scan[key] }}"></span>{% endif %}{% endfor %}
+      </div>
+      <ul class="tissue-legend">
+        <li><i class="gran"></i>Red (granulation) {{ scan.granulation_pct|num(0) }}%</li>
+        <li><i class="slough"></i>Yellow (slough) {{ scan.slough_pct|num(0) }}%</li>
+        <li><i class="necro"></i>Dark (necrotic) {{ scan.necrotic_pct|num(0) }}%</li>
+        <li><i class="epi"></i>Pink (new skin) {{ scan.epithelial_pct|num(0) }}%</li>
+      </ul>
+    </section>
+    {% endif %}
+  </aside>
+</div>
+
+{% set back = url_for('portal.scan', scan_id=scan.id) %}
+{% include "_tracking.html" %}
+{% include "_checkin_photos.html" %}
+{% include "portal/_ai_patient.html" %}
+{% set d = scan.detail %}
+<section class="card ck-card">
+  <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('note') }}</span><div><h2>Check-in details</h2><p>What was recorded with this photo</p></div></div></div>
+  <div class="ck-grid">
+    <dl class="mwd-dl">
+      <div id="photo-date"><dt>Photo taken (capture date)</dt><dd>{{ scan.taken_at|datefmt('%d %b %Y, %I:%M %p') }}
+        {% if scan.date_issue %}<p class="review-why small">{{ scan.date_issue }}</p>{% endif %}
+        <details class="ck-edit"{{ ' open' if scan.date_issue }}><summary>Change date</summary>
+          <form method="post" action="{{ url_for('portal.scan_date', scan_id=scan.id) }}" class="ck-edit-form">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="datetime-local" name="taken_at" value="{{ scan.taken_at.strftime('%Y-%m-%dT%H:%M') }}" max="{{ now_local }}" required>
+            <button class="btn small primary">Save date</button>
+            <small class="muted">Moves the photo in your history and comparisons. The upload time and the analysis results stay the same.</small>
+          </form></details></dd></div>
+      <div><dt>Uploaded</dt><dd>{{ scan.created_at|datefmt('%d %b %Y, %I:%M %p') }}</dd></div>
+      <div class="wide"><dt>Your notes</dt><dd>{% if scan.notes %}{{ scan.notes }}{% else %}<span class="mw-na">No notes</span>{% endif %}</dd></div>
+      <div class="wide"><dt>Image quality (checked at upload)</dt><dd>
+        {% if d and d.quality %}<span class="pill {{ {'good': 'good', 'warn': 'warning', 'poor': 'warning'}[d.quality.overall] }}">{{ d.quality.title }}</span>
+          {% for c in d.quality.checks if c.status in ('warn', 'poor') %}<small class="ck-q">{{ c.label }}: {{ c.message }}</small>{% endfor %}
+        {% else %}<span class="mw-na">Not recorded for this photo</span>{% endif %}</dd></div>
+    </dl>
+    <div class="ck-sym">
+      <h3>Symptoms <small>Patient-reported</small></h3>
+      {% if d and d.has_symptoms %}
+      <ul class="ck-sym-list">
+        {% if d.pain_score is not none %}<li><span>Pain</span><b>{{ d.pain_score }}/10</b></li>{% endif %}
+        {% for label, val in d.reported %}<li><span>{{ label }}</span><b class="{{ 'yes' if val }}">{{ 'Yes' if val else 'No' }}</b></li>{% endfor %}
+      </ul>
+      {% if d.other_symptoms %}<p class="small">Other: {{ d.other_symptoms }}</p>{% endif %}
+      {% else %}<p class="mw-na small">No symptoms were reported with this photo.</p>{% endif %}
+    </div>
+  </div>
+</section>
+{{ delete_dialog() }}
+<dialog class="lightbox" id="lightbox" aria-label="Photo viewer">
+  <form method="dialog"><button class="lb-x" aria-label="Close">{{ icon('x') }}</button></form>
+  <img id="lightboxImg" alt="">
+  <p id="lightboxCap"></p>
+</dialog>
+{% endblock %}
+{% block scripts %}<script>document.querySelectorAll('[data-open]').forEach(a => a.addEventListener('click', () => { const d = document.getElementById(a.dataset.open); if (d && d.tagName === 'DETAILS') d.open = true; }));
+WoundScan.viewer(); WoundScan.correctTool(); WoundScan.scaleTool(); WoundScan.aiPanel(); WoundScan.lightbox(); WoundScan.photoMenus();</script>{% endblock %}

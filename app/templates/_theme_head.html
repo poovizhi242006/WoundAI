@@ -1,0 +1,23 @@
+{# Appearance bootstrap: runs before the stylesheet so the saved theme shows from the first paint (no flash).
+   Signed in: the server renders the account's preferences on <html>; they are mirrored to localStorage so the
+   sign-in page keeps the same look after signing out. Signed out: the last look used on this device. #}
+<script>
+(function () {
+  var d = document.documentElement, ls = null, ui = null;
+  try { ls = window.localStorage; } catch (e) {}
+  var pref = d.getAttribute("data-theme-pref");
+  if (pref) {
+    ui = { theme: pref, text: d.getAttribute("data-text") || "md", density: d.getAttribute("data-density") || "standard", cls: d.className };
+    try { ls && ls.setItem("ws-ui", JSON.stringify(ui)); } catch (e) {}
+  } else {
+    try { ui = JSON.parse((ls && ls.getItem("ws-ui")) || "null"); } catch (e) { ui = null; }
+    ui = ui || { theme: "light", text: "md", density: "standard", cls: "" };
+    d.setAttribute("data-theme-pref", ui.theme); d.setAttribute("data-text", ui.text); d.setAttribute("data-density", ui.density);
+    if (ui.cls) d.className = ui.cls;
+  }
+  var dark = ui.theme === "dark" || (ui.theme === "system" && window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches);
+  d.setAttribute("data-theme", dark ? "dark" : "light");
+  var m = document.querySelector('meta[name="theme-color"]');
+  if (m) m.setAttribute("content", dark ? "#211B19" : "#FBA17E");
+})();
+</script>

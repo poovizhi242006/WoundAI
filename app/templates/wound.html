@@ -1,0 +1,179 @@
+{% extends "base.html" %}
+{% from "_macros.html" import trend_badge, alert_icon, tissue_bar %}
+{% block title %}{{ wound.label }}{% endblock %}
+{% block content %}
+{% set s = summary %}
+<div class="page-head">
+  <div>
+    <a class="crumb" href="{{ url_for('main.patient_detail', patient_id=wound.patient.id) }}">← {{ wound.patient.name }}</a>
+    <h1>{{ wound.label }} {{ trend_badge(s.trend) }}{% if wound.status == 'healed' %} <span class="badge good">Healed</span>{% endif %}</h1>
+    <p class="muted">{{ wound.etiology or 'Etiology not set' }} · {{ wound.location or 'Location not set' }}{% if wound.onset_date %} · onset {{ wound.onset_date|datefmt }}{% endif %}</p>
+  </div>
+  <div class="actions">
+    <a class="btn primary" href="{{ url_for('main.new_scan', wound_id=wound.id) }}">+ New scan</a>
+    <a class="btn" href="{{ url_for('main.report', wound_id=wound.id) }}" target="_blank" rel="noopener">Progress report</a>
+    <form method="post" action="{{ url_for('portal.report_generate') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="wound_id" value="{{ wound.id }}">
+      <button class="btn">PDF report</button>
+    </form>
+    {% if wound.reports %}<a class="btn ghost" href="{{ url_for('portal.report_view', report_id=wound.reports[-1].id) }}">Latest PDF report (v{{ wound.reports[-1].version }})</a>{% endif %}
+    <a class="btn" href="{{ url_for('main.export_csv', wound_id=wound.id) }}">Export CSV</a>
+    <form method="post" action="{{ url_for('main.wound_status', wound_id=wound.id) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="btn ghost">{{ 'Mark healed' if wound.status == 'active' else 'Reopen' }}</button>
+    </form>
+  </div>
+</div>
+
+{% if s.n_scans %}
+<section class="stats">
+  <div class="stat"><span class="stat-num">{{ s.current_area|num(2) }}<small> cm²</small></span><span class="stat-label">Current area (baseline {{ s.baseline_area|num(2) }})</span></div>
+  <div class="stat"><span class="stat-num">{{ (s.par|num ~ '%') if s.n_scans > 1 else '—' }}</span><span class="stat-label">Area reduction from baseline</span></div>
+  <div class="stat"><span class="stat-num">{{ (s.gilman_cm_per_day * 10)|num(2) if s.gilman_cm_per_day is defined else '—' }}<small> mm/day</small></span><span class="stat-label">Linear healing rate (Gilman)</span></div>
+  <div class="stat"><span class="stat-num">{{ s.projected_closure or '—' }}</span><span class="stat-label">Projected closure</span></div>
+</section>
+{% endif %}
+
+{% if s.alerts %}
+<ul class="alerts">
+  {% for level, msg in s.alerts %}<li class="alert {{ level }}"><span class="alert-icon" aria-hidden="true">{{ alert_icon(level) }}</span><span><strong>{{ level|capitalize }}:</strong> {{ msg }}</span></li>{% endfor %}
+</ul>
+{% endif %}
+
+<div class="grid-2 wide-left">
+  <section class="card">
+    <div class="card-head"><h2>Wound area over time</h2>
+      {% if s.par_4wk is defined %}<span class="small muted">4-week reduction: <strong>{{ s.par_4wk|num }}%</strong> {{ '(on track ✓)' if s.on_track_4wk else '(below 40% target)' }}</span>{% endif %}
+    </div>
+    {% if s.n_scans >= 1 %}
+      <div class="chart" id="areaChart" aria-label="Line chart of wound area in square centimetres by day since baseline"></div>
+      <p class="small muted chart-note">Dashed lines mark scaffold dressing events. Hover the chart for exact values.</p>
+      <script type="application/json" id="progressData">{{ s|tojson }}</script>
+    {% else %}
+      <p class="empty">Upload a baseline photo to start tracking. <a href="{{ url_for('main.new_scan', wound_id=wound.id) }}">New scan →</a></p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>Latest tissue composition</h2>
+    {% if wound.scans %}{% set last = wound.scans[-1] %}
+      <a href="{{ url_for('main.scan_detail', scan_id=last.id) }}"><img class="hero-img" src="{{ url_for('main.scan_file', scan_id=last.id, kind='overlay') }}" alt="Latest wound scan with segmentation outline"></a>
+      {{ tissue_bar(last) }}
+      <p class="small muted">Colour-based estimate; confirm clinically.</p>
+    {% else %}<p class="empty">No scans yet.</p>{% endif %}
+  </section>
+</div>
+
+<section class="card assistant" id="assistant" data-url="{{ url_for('main.wound_ask', wound_id=wound.id) }}">
+  <div class="card-head"><h2>Ask the wound-care assistant <span class="badge neutral">AI</span></h2>
+    <button type="button" class="btn ghost small" id="chatClear" hidden>Clear conversation</button></div>
+  {% if ai_enabled() %}
+    <div class="chat-log" id="chatLog" aria-live="polite"></div>
+    <div class="chips" id="chatChips">
+      <button type="button" class="chip">Is this wound healing as expected on the scaffold?</button>
+      <button type="button" class="chip">Should the scaffold re-application interval change?</button>
+      <button type="button" class="chip">What do the latest tissue findings suggest?</button>
+      <button type="button" class="chip">Summarise this case for a referral letter.</button>
+    </div>
+    <form class="chat-form" id="chatForm">
+      <textarea id="chatInput" rows="2" placeholder="Ask about this wound's progress, tissue, or scaffold treatment…" aria-label="Question"></textarea>
+      <button class="btn primary" id="chatSend">Ask</button>
+    </form>
+    <p class="small muted">Answers use this wound's measurements, treatment log and latest AI image assessment. Patient name and MRN are not sent. AI output can be wrong; verify clinically.</p>
+  {% else %}
+    <p class="empty">The assistant is off. Add <code>OPENROUTER_API_KEY</code> to <code>.env</code> and restart the app.</p>
+  {% endif %}
+</section>
+
+<section class="card">
+  <h2>Scans</h2>
+  {% if wound.scans %}
+  <div class="table-wrap"><table>
+    <thead><tr><th></th><th>Date</th><th class="num">Day</th><th class="num">Area cm²</th><th class="num">Reduction</th><th class="num">Perimeter cm</th><th class="num">L × W cm</th><th class="num">Granulation</th><th class="num">Slough</th><th class="num">Necrotic</th><th>Method</th></tr></thead>
+    <tbody>
+    {% for p in s.series|reverse %}{% set sc = wound.scans | selectattr('id', 'equalto', p.scan_id) | first %}
+      <tr>
+        <td><a href="{{ url_for('main.scan_detail', scan_id=sc.id) }}"><img class="thumb" src="{{ url_for('main.scan_file', scan_id=sc.id, kind='overlay') }}" alt="Scan {{ p.date }}" loading="lazy"></a></td>
+        <td><a href="{{ url_for('main.scan_detail', scan_id=sc.id) }}">{{ sc.taken_at|datefmt('%d %b %Y %H:%M') }}</a></td>
+        <td class="num">{{ p.day|num(0) }}</td>
+        <td class="num">{{ p.area|num(2) }}</td>
+        <td class="num">{{ p.par|num }}%</td>
+        <td class="num">{{ sc.perimeter_cm|num(2) }}</td>
+        <td class="num">{{ sc.length_cm|num(1) }} × {{ sc.width_cm|num(1) }}</td>
+        <td class="num">{{ sc.granulation_pct|num(0) }}%</td>
+        <td class="num">{{ sc.slough_pct|num(0) }}%</td>
+        <td class="num">{{ sc.necrotic_pct|num(0) }}%</td>
+        <td><small>{{ sc.method }}</small></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}<p class="empty">No scans yet.</p>{% endif %}
+</section>
+
+<section class="card" id="treatments">
+  <h2>Collagen–alginate scaffold treatment</h2>
+  {% if s.intervals %}
+  <h3>Response per scaffold cycle</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Applied</th><th>Event</th><th class="num">Area at start cm²</th><th class="num">Area at end cm²</th><th class="num">Change</th><th class="num">Days observed</th></tr></thead>
+    <tbody>
+    {% for iv in s.intervals %}
+      <tr><td>{{ iv.applied_on }}</td><td>{{ iv.event|capitalize }}</td><td class="num">{{ iv.start_area|num(2) }}</td><td class="num">{{ iv.end_area|num(2) }}</td>
+        <td class="num {{ 'pos' if iv.change_pct is not none and iv.change_pct < 0 else 'neg' if iv.change_pct and iv.change_pct > 0 }}">{{ iv.change_pct|num }}%</td><td class="num">{{ iv.days|num(0) }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% endif %}
+
+  <h3>Dressing log</h3>
+  {% if wound.treatments %}
+  <div class="table-wrap"><table>
+    <thead><tr><th>Date</th><th>Event</th><th>Product / lot</th><th class="num">Collagen : alginate</th><th class="num">Size cm²</th><th>Exudate</th><th class="num">Pain</th><th>Infection signs</th><th>Notes</th><th></th></tr></thead>
+    <tbody>
+    {% for t in wound.treatments|reverse %}
+      <tr>
+        <td>{{ t.applied_on|datefmt }}</td><td>{{ t.event|capitalize }}</td>
+        <td>{{ t.product or '—' }}{% if t.lot_number %}<br><small class="muted">Lot {{ t.lot_number }}</small>{% endif %}</td>
+        <td class="num">{% if t.collagen_pct is not none %}{{ t.collagen_pct }} : {{ t.alginate_pct }}{% else %}—{% endif %}</td>
+        <td class="num">{{ t.scaffold_size_cm2|num(1) }}</td>
+        <td>{{ (t.exudate or '—')|capitalize }}</td>
+        <td class="num">{{ t.pain_score if t.pain_score is not none else '—' }}</td>
+        <td>{% if t.infection_signs %}<span class="badge critical">⚠ Yes</span>{% else %}No{% endif %}</td>
+        <td class="small">{{ t.notes or '' }}</td>
+        <td><form method="post" action="{{ url_for('main.delete_treatment', treatment_id=t.id) }}" data-confirm="Delete this treatment entry?">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn ghost small" aria-label="Delete entry">✕</button></form></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}<p class="empty">No scaffold dressings recorded yet.</p>{% endif %}
+
+  <details class="add-form" {{ 'open' if not wound.treatments }}>
+    <summary class="btn">+ Record scaffold dressing</summary>
+    <form method="post" action="{{ url_for('main.add_treatment', wound_id=wound.id) }}" class="form grid-form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Date <input type="date" name="applied_on" value="{{ today }}" required></label>
+      <label>Event <select name="event">{% for e in events %}<option value="{{ e }}">{{ e|capitalize }}</option>{% endfor %}</select></label>
+      <label>Product <input name="product" placeholder="Collagen–alginate scaffold"></label>
+      <label>Lot number <input name="lot_number"></label>
+      <label>Collagen % <input type="number" name="collagen_pct" min="0" max="100" placeholder="90" data-pair="alginate_pct"></label>
+      <label>Alginate % <input type="number" name="alginate_pct" min="0" max="100" placeholder="10"></label>
+      <label>Scaffold size cm² <input type="number" name="scaffold_size_cm2" min="0" step="0.1"></label>
+      <label>Exudate <select name="exudate"><option value="">—</option>{% for e in exudate_levels %}<option value="{{ e }}">{{ e|capitalize }}</option>{% endfor %}</select></label>
+      <label>Pain (0–10) <input type="number" name="pain_score" min="0" max="10"></label>
+      <label class="check"><input type="checkbox" name="infection_signs"> Signs of infection</label>
+      <label class="span-2">Notes <textarea name="notes" rows="2"></textarea></label>
+      <div class="span-2"><button class="btn primary">Save entry</button></div>
+    </form>
+  </details>
+</section>
+{% endblock %}
+{% block scripts %}
+<script>
+  const el = document.getElementById('progressData');
+  if (el) WoundScan.areaChart(document.getElementById('areaChart'), JSON.parse(el.textContent));
+  WoundScan.assistant();
+</script>
+{% endblock %}

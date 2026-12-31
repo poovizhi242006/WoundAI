@@ -1,0 +1,24 @@
+{% macro trend_badge(trend) -%}
+  {%- set map = {'improving': ('good', '▼ Improving'), 'closed': ('good', '✓ Closed'), 'stalled': ('warning', '■ Stalled'),
+                 'deteriorating': ('critical', '▲ Deteriorating'), 'baseline only': ('neutral', '● Baseline'), 'no data': ('neutral', '○ No scans')} -%}
+  {%- set cls, text = map.get(trend, ('neutral', trend)) -%}
+  <span class="badge {{ cls }}">{{ text }}</span>
+{%- endmacro %}
+
+{% macro alert_icon(level) -%}
+  {%- if level == 'critical' %}⚠{% elif level == 'warning' %}!{% else %}i{% endif -%}
+{%- endmacro %}
+
+{% macro tissue_bar(s) -%}
+  <div class="tissue" role="img" aria-label="Granulation {{ s.granulation_pct|num }}%, slough {{ s.slough_pct|num }}%, necrotic {{ s.necrotic_pct|num }}%, epithelial/other {{ s.epithelial_pct|num }}%">
+    {%- for key, cls in [('granulation_pct','gran'),('slough_pct','slough'),('necrotic_pct','necro'),('epithelial_pct','epi')] %}
+      {%- if s[key] %}<span class="{{ cls }}" style="flex-grow: {{ s[key] }}" title="{{ s[key]|num }}%"></span>{% endif %}
+    {%- endfor -%}
+  </div>
+  <ul class="tissue-legend">
+    <li><i class="gran"></i>Granulation {{ s.granulation_pct|num }}%</li>
+    <li><i class="slough"></i>Slough {{ s.slough_pct|num }}%</li>
+    <li><i class="necro"></i>Necrotic {{ s.necrotic_pct|num }}%</li>
+    <li><i class="epi"></i>Epithelial/other {{ s.epithelial_pct|num }}%</li>
+  </ul>
+{%- endmacro %}

@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Sign in{% endblock %}
+{% block body_class %}auth{% endblock %}
+{% block backdrop %}{% include "_scaffold_bg.html" %}{% endblock %}
+{% block content %}
+<div class="auth-card card">
+  {% from "_ui.html" import logo %}
+  <div class="auth-logo">{{ logo(48) }}</div>
+  <h1 class="brand-lg">WoundScan <b>AI</b></h1>
+  <p class="muted">Collagen–alginate scaffold wound-healing analyser</p>
+  <form method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Email <input type="email" name="email" required autofocus autocomplete="username"></label>
+    <label>Password <input type="password" name="password" required autocomplete="current-password"></label>
+    <label class="check"><input type="checkbox" name="remember"> Keep me signed in</label>
+    <button class="btn primary block">Sign in</button>
+  </form>
+  {% include "_google_signin.html" %}
+  <p class="muted center">No account? <a href="{{ url_for('auth.register') }}">Register</a></p>
+</div>
+{% endblock %}

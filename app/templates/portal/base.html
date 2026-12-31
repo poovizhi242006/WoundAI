@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en"{% if ui %} data-theme-pref="{{ ui.theme }}" data-theme="{{ 'dark' if ui.theme == 'dark' else 'light' }}" data-text="{{ ui.text_size }}" data-density="{{ ui.density }}" class="{{ ui.classes }}"{% endif %}>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <meta name="theme-color" content="#FBA17E">
+  {% include "_theme_head.html" %}
+  <title>{% block title %}My healing{% endblock %} · WoundScan AI</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/chatbot.css') }}">
+  {% block head %}{% endblock %}
+</head>
+<body class="portal"{% if ui and current_user.is_authenticated and current_user.role == 'patient' %} data-care-alerts="{{ url_for('rem.api_alerts') }}" data-notif-api="{{ url_for('notif.api_summary') }}" data-browser-alerts="{{ '1' if ui.browser_alerts else '0' }}" data-tz="{{ ui.timezone }}"{% endif %}>
+<a class="skip-link" href="#main">Skip to main content</a>
+{% from "_ui.html" import icon, logo, toasts %}
+{% set ep = request.endpoint %}
+{% set wq = {'wound': wound.id} if wound is defined and wound and patient is defined and patient.wounds|length > 1 else {} %}
+{% set brand %}
+  {{ logo(34) }}
+  <span class="brand-txt"><strong>WoundScan<b>AI</b></strong><small>Healing analytics</small></span>
+{% endset %}
+
+<header class="mobile-bar">
+  <a class="side-brand" href="{{ url_for('portal.home') }}">{{ brand }}</a>
+  <button type="button" class="menu-btn" id="menuBtn" aria-label="Open menu" aria-controls="side" aria-expanded="false">{{ icon('menu') }}</button>
+</header>
+
+<aside class="side" id="side" aria-label="Sidebar">
+  <a class="side-brand" href="{{ url_for('portal.home') }}">{{ brand }}</a>
+  {% if current_user.role == 'patient' %}
+  {# (label, endpoint, icon, endpoints that mark it active, keeps the selected wound) #}
+  {% set nav = [
+    ('Main', [
+      ('My Dashboard', 'portal.home', 'dashboard', ('portal.home',), true),
+      ('My Profile', 'portal.profile', 'user', ('portal.profile',), false),
+      ('My Wounds', 'portal.wounds', 'bandage', ('portal.wounds', 'portal.wound_detail'), false),
+      ('Upload Wound Photo', 'portal.upload', 'upload', ('portal.upload', 'portal.welcome'), true),
+      ('Healing Progress', 'portal.timeline', 'chart', ('portal.timeline', 'portal.scan'), true),
+    ]),
+    ('Wound care', [
+      ('Treatment Tracker', 'portal.treatments', 'pill', ('portal.treatments',), true),
+      ('Daily Wound Journal', 'portal.journal', 'book', ('portal.journal', 'journal.new', 'journal.edit', 'journal.view'), false),
+      ('Medical Reports', 'portal.reports', 'report', ('portal.reports',), false),
+      ('Care Reminders', 'portal.reminders', 'alarm', ('portal.reminders',), false),
+    ]),
+    ('Account', [
+      ('Settings', 'portal.settings', 'settings', ('portal.settings',), false),
+      ('Notifications', 'portal.notifications', 'bell', ('portal.notifications',), false),
+      ('Help & Support', 'portal.help', 'help', ('portal.help',), false),
+    ]),
+  ] %}
+  {% set fam = family() %}
+  {% if fam.people|length > 1 and fam.active %}
+  <details class="fam-switch">
+    <summary><span class="fam-av" aria-hidden="true">{{ fam.active.name[:1]|upper }}</span>
+      <span class="fam-sw-txt"><small>Showing records of</small><b>{{ fam.active.name }}</b></span>{{ icon('chevron-down') }}</summary>
+    <form method="post" action="{{ url_for('family.switch') }}" class="fam-sw-list">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ request.path }}">
+      {% for p in fam.people %}
+      <div class="fam-sw-row">
+      <button name="person" value="{{ p.id }}" class="{{ 'on' if p.id == fam.active.id }}"{{ ' aria-current=true' if p.id == fam.active.id }}>
+        <span class="fam-av" aria-hidden="true">{{ p.name[:1]|upper }}</span><span><b>{{ p.name }}</b></span></button>
+      {% if not loop.first %}<button type="submit" form="famdel-{{ p.id }}" class="fam-sw-del" aria-label="Delete {{ p.name }}" title="Delete {{ p.name }}">{{ icon('trash') }}</button>{% endif %}
+      </div>
+      {% endfor %}
+      <a class="fam-sw-add" href="{{ url_for('portal.wounds', add=1) }}">{{ icon('plus') }}Add a family member's wound</a>
+    </form>
+    {% for p in fam.people[1:] %}
+    <form method="post" action="{{ url_for('family.delete_person', pid=p.id) }}" id="famdel-{{ p.id }}" hidden
+          data-confirm="Delete {{ p.name }} and all their records? Their wounds, photos, reports, treatments, journal, reminders and chats will be permanently deleted. This can't be undone."><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"></form>
+    {% endfor %}
+  </details>
+  {% endif %}
+  <div class="side-scroll">
+    {% for group, items in nav %}
+    <p class="side-label" id="nav-{{ loop.index }}">{{ group }}</p>
+    <nav class="side-nav" aria-labelledby="nav-{{ loop.index }}">
+      {% for label, endpoint, ic, active, keep_wound in items %}
+      <a href="{{ url_for(endpoint, **(wq if keep_wound else {})) }}" class="{{ 'on' if ep in active }}"{{ ' aria-current=page' if ep in active }}>
+        {{ icon(ic) }}<span>{{ label }}</span>{% if endpoint == 'portal.notifications' %}{% set nu = notif_unread() %}<b class="nav-badge" data-notif-badge{{ ' hidden' if not nu }} aria-label="{{ nu }} unread">{{ nu if nu < 100 else '99+' }}</b>{% endif %}</a>
+      {% endfor %}
+      {% if loop.last %}
+      <form method="post" action="{{ url_for('auth.logout') }}" class="nav-form">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button type="submit" class="nav-btn">{{ icon('logout') }}<span>Sign Out</span></button>
+      </form>
+      {% endif %}
+    </nav>
+    {% endfor %}
+  </div>
+  {% if ep not in ('portal.upload', 'portal.welcome') and patient is defined and patient and patient.wounds %}
+  <div class="side-cta">
+    <b>Weekly check-in</b>
+    <p>A new photo keeps your healing curve up to date.</p>
+    <a class="btn primary small" href="{{ url_for('portal.upload', **wq) }}">{{ icon('camera') }}Upload photo</a>
+  </div>
+  {% endif %}
+  {% endif %}
+  <div class="side-foot">
+    <div class="side-user">
+      <span class="avatar" aria-hidden="true">{{ (current_user.name or '?')[:1]|upper }}</span>
+      <span><b>{{ current_user.name }}</b><small title="Signed in as {{ current_user.email }}">{{ current_user.email if current_user.role == 'patient' else 'Patient' }}</small></span>
+    </div>
+    {% if current_user.role != 'patient' %}
+    <form method="post" action="{{ url_for('auth.logout') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button class="side-logout" aria-label="Sign out" title="Sign out">{{ icon('logout') }}</button>
+    </form>
+    {% endif %}
+  </div>
+</aside>
+<div class="side-scrim" id="sideScrim" aria-hidden="true"></div>
+
+<main class="p-main page-enter" id="main" tabindex="-1">
+  {% with messages = get_flashed_messages(with_categories=true) %}{{ toasts(messages) }}{% endwith %}
+  {% set ra = reminder_alert() %}
+  {% if ra %}
+  <section class="rem-alert" aria-label="Care reminder alert">
+    <span class="rem-alert-ic" aria-hidden="true">{{ icon('alarm') }}</span>
+    <div class="rem-alert-txt">
+      <b>{{ ra|length }} care reminder{{ 's' if ra|length > 1 }} need{{ '' if ra|length > 1 else 's' }} your attention</b>
+      <span>{% for r in ra[:2] %}{{ r.title }} <em>({{ r.alert_label|lower }}{{ ', ' ~ r.due_time if r.due_time }})</em>{{ ' · ' if not loop.last }}{% endfor %}{% if ra|length > 2 %} · and {{ ra|length - 2 }} more{% endif %}</span>
+    </div>
+    <div class="rem-alert-act">
+      <a class="btn small primary" href="{{ url_for('portal.reminders') }}">Open reminders</a>
+      <form method="post" action="{{ url_for('settings.snooze_alerts') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ request.path }}">
+        <button class="btn small ghost" name="for" value="1h" title="Hide reminder alerts for one hour">Snooze 1 hour</button>
+      </form>
+    </div>
+  </section>
+  {% endif %}
+  {% block content %}{% endblock %}
+  <footer class="p-foot">Not a substitute for medical advice. Contact your doctor if your wound worsens.</footer>
+</main>
+<script src="{{ url_for('static', filename='js/theme.js') }}"></script>
+<script src="{{ url_for('static', filename='js/app.js') }}"></script>
+<script src="{{ url_for('static', filename='js/care-alerts.js') }}"></script>
+{% if current_user.is_authenticated and current_user.role == 'patient' %}{% include "portal/_chatbot.html" %}{% endif %}
+{% block scripts %}{% endblock %}
+</body>
+</html>

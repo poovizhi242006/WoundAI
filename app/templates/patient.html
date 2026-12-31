@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% from "_macros.html" import trend_badge %}
+{% block title %}{{ patient.name }}{% endblock %}
+{% block content %}
+<div class="page-head">
+  <div><a class="crumb" href="{{ url_for('main.patients') }}">← Patients</a><h1>{{ patient.name }}</h1>
+  <p class="muted">MRN {{ patient.mrn }}{% if patient.age is not none %} · {{ patient.age }} y{% endif %}{% if patient.sex %} · {{ patient.sex }}{% endif %}{% if patient.diabetic %} · Diabetic{% endif %}</p></div>
+  <form method="post" action="{{ url_for('main.patient_delete', patient_id=patient.id) }}" data-confirm="Delete {{ patient.name }} and all wounds, scans and images? This cannot be undone.">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn danger small">Delete patient</button>
+  </form>
+</div>
+{% if patient.notes %}<p class="card note">{{ patient.notes }}</p>{% endif %}
+<div class="grid-2">
+  <section class="card">
+    <h2>Wounds</h2>
+    {% if wounds %}
+    <ul class="wound-list">
+      {% for w, s in wounds %}
+      <li>
+        <a href="{{ url_for('main.wound_detail', wound_id=w.id) }}" class="wound-item">
+          {% if w.scans %}<img src="{{ url_for('main.scan_file', scan_id=w.scans[-1].id, kind='overlay') }}" alt="" loading="lazy">{% else %}<div class="thumb-empty">No scan</div>{% endif %}
+          <div><strong>{{ w.label }}</strong><br><small class="muted">{{ w.etiology or '—' }} · {{ w.location or '—' }}</small><br>
+            {% if s.n_scans %}<span>{{ s.current_area|num(2) }} cm²</span>{% if s.n_scans > 1 %} · <span>{{ s.par|num }}% reduction</span>{% endif %}{% endif %}
+            {{ trend_badge(s.trend) }}{% if w.status == 'healed' %} <span class="badge good">Healed</span>{% endif %}
+          </div>
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="empty">No wounds recorded yet.</p>{% endif %}
+  </section>
+  <section class="card">
+    <h2>Add wound</h2>
+    <form method="post" class="form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Label <input name="label" placeholder="e.g. Left heel ulcer" required></label>
+      <label>Anatomical location <input name="location" placeholder="e.g. Left plantar heel"></label>
+      <div class="row">
+        <label>Etiology <select name="etiology"><option value="">—</option>{% for e in etiologies %}<option>{{ e }}</option>{% endfor %}</select></label>
+        <label>Onset date <input type="date" name="onset_date"></label>
+      </div>
+      <button class="btn primary">Add wound</button>
+    </form>
+  </section>
+</div>
+{% endblock %}

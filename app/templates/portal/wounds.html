@@ -1,0 +1,168 @@
+{% extends "portal/base.html" %}
+{% block title %}My Wounds{% endblock %}
+{% block content %}
+{% from "_ui.html" import icon %}
+{% from "portal/_photo_menu.html" import wound_menu, wound_delete_dialog %}
+{% macro status_badge(w) -%}
+<span class="mw-status {{ 'on' if w.status == 'active' else 'off' }}">{{ 'Active' if w.status == 'active' else 'Closed' }}</span>
+{%- endmacro %}
+<div class="mw">
+<header class="p-head">
+  <div><p class="eyebrow">Main</p><h1>My Wounds</h1>
+    <p class="muted">Manage your wound records, photographs, measurements and healing history in one place.</p></div>
+  <div class="p-head-actions"><button type="button" class="btn primary" data-open-add>{{ icon('plus') }}Add wound</button></div>
+</header>
+
+{% if not rows %}
+{# ------------------------------------------------------------ empty state #}
+<section class="mw-empty">
+  <div class="mw-empty-visual" aria-hidden="true">
+    <div class="mw-rec back"></div>
+    <div class="mw-rec">
+      <div class="mw-rec-photo">{{ icon('camera') }}</div>
+      <div class="mw-rec-lines"><span class="w70"></span><span class="w45"></span><span class="w60"></span></div>
+    </div>
+  </div>
+  <div class="mw-empty-copy">
+    <p class="eyebrow">No records yet</p>
+    <h2>Your Wound Records Start Here</h2>
+    <p>Register your first wound to securely document photographs, measurements and healing progress in one organised place.</p>
+    <button type="button" class="btn primary lg" data-open-add>{{ icon('plus') }}Add Your First Wound</button>
+  </div>
+</section>
+
+{% else %}
+{# ------------------------------------------------------------ summary #}
+<section class="mw-stats" aria-label="Wound summary">
+  <div class="mw-stat"><span class="mw-stat-ic">{{ icon('bandage') }}</span><div><span>Registered wounds</span><b>{{ stats.total }}</b></div></div>
+  <div class="mw-stat"><span class="mw-stat-ic">{{ icon('activity') }}</span><div><span>Active wounds</span><b>{{ stats.active }}</b></div></div>
+  <div class="mw-stat"><span class="mw-stat-ic">{{ icon('check-circle') }}</span><div><span>Closed wounds</span><b>{{ stats.closed }}</b></div></div>
+  <div class="mw-stat"><span class="mw-stat-ic">{{ icon('camera') }}</span><div><span>Photographs uploaded</span><b>{{ stats.images }}</b></div></div>
+</section>
+
+{# ------------------------------------------------------------ controls #}
+<div class="mw-tools" role="search">
+  <label class="mw-search"><span class="sr-only">Search wounds</span>{{ icon('search') }}
+    <input id="mwSearch" type="search" placeholder="Search by wound ID or location" autocomplete="off"></label>
+  <label class="mw-select"><span>Status</span>
+    <select id="mwStatus"><option value="all">All</option><option value="active">Active</option><option value="healed">Closed</option></select></label>
+  <label class="mw-select"><span>Sort</span>
+    <select id="mwSort"><option value="updated">Recently updated</option><option value="created-desc">Newest registered</option><option value="created-asc">Oldest registered</option></select></label>
+  <span class="mw-count" id="mwCount" aria-live="polite"></span>
+</div>
+
+{# ------------------------------------------------------------ wound cards #}
+<div class="mw-grid" id="mwList">
+  {% for r in rows %}{% set w = r.wound %}{% set wid = 'W-%04d'|format(w.id) %}
+  <article class="mw-card" data-status="{{ w.status }}"
+           data-search="{{ (wid ~ ' ' ~ w.id ~ ' ' ~ w.label ~ ' ' ~ (w.location or '') ~ ' ' ~ (w.etiology or ''))|lower }}"
+           data-created="{{ w.created_at.isoformat() if w.created_at else '' }}" data-updated="{{ r.updated.isoformat() if r.updated else '' }}">
+    <a class="mw-photo" href="{{ url_for('portal.wound_detail', wound_id=w.id) }}" aria-label="Open {{ w.label }}">
+      {% if r.latest %}
+      <img src="{{ url_for('main.scan_file', scan_id=r.latest.id, kind='crop') }}" alt="Latest photo of {{ w.label }}" loading="lazy" onerror="this.parentNode.classList.add('ph-missing')">
+      <span class="mw-photo-date">{{ icon('camera') }}{{ r.latest.taken_at|datefmt }}</span>
+      {% else %}
+      <span class="mw-photo-none">{{ icon('camera') }}No photo yet</span>
+      {% endif %}
+      {{ status_badge(w) }}
+    </a>
+    <div class="mw-body">
+      <div class="mw-head">
+        {{ wound_menu(w, r.images, r.treatments) }}
+        <span class="mw-id">{{ wid }}</span>
+        <h3><a href="{{ url_for('portal.wound_detail', wound_id=w.id) }}">{{ w.label }}</a></h3>
+        <p>{{ w.location or 'Location not set' }} · {{ w.etiology or 'Type not recorded' }}</p>
+      </div>
+      <dl class="mw-meta">
+        <div><dt>Latest recorded area</dt>
+          <dd>{% if r.latest_valid %}<b>{{ r.latest_valid.area_cm2|num(2) }} cm²</b><small>{{ r.latest_valid.taken_at|datefmt }}</small>
+              {% elif r.latest %}<span class="mw-na">Not available</span><small>No ruler-calibrated measurement</small>
+              {% else %}<span class="mw-na">Not available</span><small>No photo yet</small>{% endif %}</dd></div>
+        <div><dt>Photographs</dt><dd><b>{{ r.images }}</b><small>{{ r.checkins }} check-in{{ 's' if r.checkins != 1 }}</small></dd></div>
+        <div><dt>Registered</dt><dd>{{ w.created_at|datefmt }}</dd></div>
+        <div><dt>Last updated</dt><dd>{{ r.updated|datefmt }}</dd></div>
+      </dl>
+      <div class="mw-actions">
+        <a class="btn primary small" href="{{ url_for('portal.wound_detail', wound_id=w.id) }}">{{ icon('eye') }}View details</a>
+        <a class="btn small" href="{{ url_for('portal.upload', wound=w.id) }}">{{ icon('upload') }}Upload photo</a>
+        <a class="btn ghost small" href="{{ url_for('portal.timeline', wound=w.id) }}">{{ icon('chart') }}Progress</a>
+        <a class="btn ghost small" href="{{ url_for('portal.treatments', wound=w.id) }}">{{ icon('pill') }}Treatment</a>
+      </div>
+    </div>
+  </article>
+  {% endfor %}
+</div>
+<p class="mw-none" id="mwNone" hidden>No wounds match your search or filter.</p>
+{% endif %}
+
+{% if others %}
+<section class="fam-others" aria-labelledby="famOthersTitle">
+  <h2 id="famOthersTitle">Other family members' wounds</h2>
+  <p class="muted">Saved under your login. Open one to see that person's photos, progress, treatments, journal and reports.</p>
+  {% for o in others %}{% set p = o.person %}
+  <div class="fam-o-person">
+    <div class="fam-o-head"><span class="fam-av" aria-hidden="true">{{ p.name[:1]|upper }}</span>
+      <div><b>{{ p.name }}</b><small>{{ p.relation or 'Me' }}{{ ' · ' ~ p.age ~ ' yrs' if p.age is not none }} · {{ o.wounds|length }} wound{{ '' if o.wounds|length == 1 else 's' }}</small></div></div>
+    {% if o.wounds %}
+    <ul class="fam-o-list">
+      {% for x in o.wounds %}{% set w = x.wound %}
+      <li><a href="{{ url_for('portal.wound_detail', wound_id=w.id) }}">
+        <span><b>{{ w.label }}</b><small>W-{{ '%04d'|format(w.id) }} · {{ x.photos }} photo{{ '' if x.photos == 1 else 's' }}{{ ' · last ' ~ x.latest.taken_at|datefmt('%d %b %Y') if x.latest }}{{ ' · healed' if w.status == 'healed' }}</small></span>
+        {{ icon('chevron-right') }}</a></li>
+      {% endfor %}
+    </ul>
+    {% else %}<p class="muted small">No wounds added yet.</p>{% endif %}
+  </div>
+  {% endfor %}
+</section>
+{% endif %}
+
+{{ wound_delete_dialog() }}
+
+{# ------------------------------------------------------------ add wound: the existing registration form (posts to My Profile, then on to the first photo) #}
+<dialog class="mw-dialog" id="addWound" aria-labelledby="addWoundTitle">
+  <form method="post" action="{{ url_for('portal.profile') }}" class="form">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="wound">
+    <div class="mw-dialog-head">
+      <span class="mw-stat-ic">{{ icon('bandage') }}</span>
+      <div><h2 id="addWoundTitle">Add a wound</h2><p>Next, you'll add its first photo. That photo becomes the baseline.</p></div>
+    </div>
+    <input type="hidden" name="return_to" value="wounds">
+    {% set fam = family() %}
+    <fieldset class="fam-who">
+      <legend>Whose wound is this?</legend>
+      <div class="fam-choices">
+        {% for p in fam.people %}
+        <label class="fam-choice"><input type="radio" name="person" value="{{ p.id }}" {{ 'checked' if fam.active and fam.active.id == p.id }}>
+          <span class="fam-av" aria-hidden="true">{{ p.name[:1]|upper }}</span>
+          <span><b>{{ p.name }}</b><small>{{ p.relation or 'Me' }}{{ ' · ' ~ p.age ~ ' yrs' if p.age is not none }}</small></span></label>
+        {% endfor %}
+        <label class="fam-choice fam-new"><input type="radio" name="person" value="new" data-fam-new>
+          <span class="fam-av" aria-hidden="true">{{ icon('plus') }}</span>
+          <span><b>A family member</b><small>Add someone new</small></span></label>
+      </div>
+      <div class="fam-fields" data-fam-fields hidden>
+        <p class="muted small">Their wounds, photos, reports and assistant chats are kept separate from yours, under your login.</p>
+        <label>Their name <input name="person_name" maxlength="120" autocomplete="off" placeholder="e.g. Lakshmi"></label>
+        <div class="row">
+          <label>Age (years) <input type="number" name="person_age" min="0" max="120" inputmode="numeric" placeholder="e.g. 62"></label>
+          <label>Relationship to you <select name="person_relation" data-rel-other><option value="">Choose…</option>{% for r in family_relations %}<option>{{ r }}</option>{% endfor %}</select></label>
+        </div>
+        <label class="rel-other" hidden>Type the relationship <input name="person_relation_other" maxlength="30" autocomplete="off" placeholder="e.g. Cousin, Niece, Mother-in-law"></label>
+        <label>Sex (optional) <select name="person_sex"><option value="">Prefer not to say</option>{% for x in family_sexes %}<option>{{ x }}</option>{% endfor %}</select></label>
+      </div>
+    </fieldset>
+    <label>Wound location <input name="location" placeholder="e.g. Left ankle" required></label>
+    <div class="row">
+      <label>Wound type <select name="etiology"><option value="">Not sure</option>{% for e in etiologies %}<option>{{ e }}</option>{% endfor %}</select></label>
+      <label>Onset date <input type="date" name="onset_date"></label>
+    </div>
+    <div class="form-foot">
+      <button type="button" class="btn" onclick="this.closest('dialog').close()">Cancel</button>
+      <button class="btn primary">{{ icon('plus') }}Add wound</button>
+    </div>
+  </form>
+</dialog>
+</div>
+{% endblock %}
+{% block scripts %}<script>WoundScan.woundsPage(); WoundScan.photoMenus();</script>{% endblock %}

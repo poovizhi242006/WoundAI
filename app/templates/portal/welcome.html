@@ -1,0 +1,87 @@
+{% extends "portal/base.html" %}
+{% block title %}Welcome{% endblock %}
+{% block content %}
+{% from "_ui.html" import icon %}
+<form method="post" enctype="multipart/form-data" class="onboard" id="scanForm">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="photo_marks" id="photoMarks" value="">
+  <input type="hidden" name="roi_x"><input type="hidden" name="roi_y"><input type="hidden" name="roi_w"><input type="hidden" name="roi_h">
+  <input type="hidden" name="calibrated" id="calibrated" value="0">
+  <input type="hidden" name="px_per_cm" id="ppc" value="{{ '%.2f'|format(default_ppc) }}">
+  <div class="onboard-intro">
+    <p class="eyebrow">Welcome to WoundScan AI</p>
+    <h1>Set up your healing tracker</h1>
+    <p class="muted">Takes about a minute. Your first photo becomes your healing baseline.</p>
+    <p class="signed-as">{{ icon('user') }}Signed in as <b>{{ current_user.email }}</b></p>
+
+    <section class="card onboard-photo">
+      <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('camera') }}</span><div><h2>First wound photo</h2><p>You can also add it later</p></div></div><span class="pill good">Optional</span></div>
+      <div class="photo-stage" id="stage">
+      <label class="dropzone big" id="dropzone">
+        <input type="file" name="image" id="imageInput" accept="image/*">
+        <span id="dropText">
+          <span class="dz-ic" aria-hidden="true">{{ icon('camera') }}</span>
+          <span class="dz-title">Tap to add a photo</span>
+          <span class="dz-sub">or drag and drop up to 5 images here</span>
+        </span>
+      </label>
+        <canvas id="canvas" hidden></canvas>
+      </div>
+
+      <div class="photo-thumbs" id="thumbs" hidden></div>
+    <div class="photo-actions">
+        <button type="button" class="btn small" id="changeBtn" hidden>{{ icon('refresh') }}Change photo</button>
+      <label for="imageInput" class="btn small" id="pickBtn">{{ icon('image-plus') }}<span>Add photo</span></label>
+      <span class="photo-count" id="photoCount" hidden></span>
+        <div class="canvas-tools" id="tools" hidden>
+          <div class="seg" role="radiogroup" aria-label="Canvas tool">
+            <button type="button" class="seg-btn active" data-mode="roi" aria-pressed="true">{{ icon('box') }}Box the wound</button>
+            <button type="button" class="seg-btn" data-mode="cal" aria-pressed="false">{{ icon('ruler') }}Mark ruler</button>
+          </div>
+          <button type="button" class="btn ghost small" id="clearBtn">{{ icon('eraser') }}Clear marks</button>
+        </div>
+      </div>
+      <div class="ruler-bar" id="rulerBar" hidden>
+        <p class="ruler-tip"><strong>Drag a line along your ruler</strong> from one mark to another. Drag the dots to adjust.</p>
+        <div class="ruler-len">
+          <span>The line covers</span>
+          <div class="ruler-chips" role="radiogroup" aria-label="Line length">
+            <button type="button" class="chip active" data-cm="1" aria-pressed="true">1 cm</button>
+            <button type="button" class="chip" data-cm="2" aria-pressed="false">2 cm</button>
+            <button type="button" class="chip" data-cm="5" aria-pressed="false">5 cm</button>
+            <button type="button" class="chip" data-cm="10" aria-pressed="false">10 cm</button>
+          </div>
+          <label class="ruler-other" title="Other length">or <input type="number" id="calCm" value="1" min="0.1" step="0.1" aria-label="Line length in cm"> cm</label>
+        </div>
+      </div>
+      <section class="quality" id="qualityPanel" data-url="{{ url_for('main.photo_quality') }}" hidden aria-live="polite" aria-label="Smart Photo Quality Check"></section>
+      <p class="status-line" id="calStatus" hidden style="margin-top:.8rem">Ruler not marked</p>
+      <p class="status-line" id="roiStatus" hidden style="margin-top:.5rem">Auto-detect</p>
+    </section>
+  </div>
+  <div class="card onboard-form">
+    <div class="card-title"><span class="t-ic mint">{{ icon('bandage') }}</span><div><h2>Your wound</h2><p>Where it is and how it started</p></div></div>
+    <label>Wound location <input name="location" placeholder="e.g. Right heel" value="{{ form.location or '' }}" required></label>
+    <div class="row">
+      <label>Wound type <select name="etiology"><option value="">Not sure</option>{% for e in etiologies %}<option {{ 'selected' if form.etiology == e }}>{{ e }}</option>{% endfor %}</select></label>
+      <label>Onset date <input type="date" name="onset_date" value="{{ form.onset_date or '' }}"></label>
+    </div>
+    <label>Scaffold start date <input type="date" name="scaffold_start" value="{{ form.scaffold_start or '' }}"></label>
+    <button class="btn primary lg block" id="submitBtn">Continue{{ icon('arrow-right') }}</button>
+  </div>
+</form>
+
+<div class="processing" id="processing" hidden aria-live="assertive">
+  <div class="proc-card">
+    <div class="proc-orb" aria-hidden="true"></div>
+    <h2>Analysing…</h2>
+    <ul class="proc-steps">
+      <li>Saving your wound details</li>
+      <li>Detecting the wound region</li>
+      <li>Separating it from healthy skin</li>
+      <li>Measuring area and tissue</li>
+    </ul>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}<script>WoundScan.scanEditor();</script>{% endblock %}

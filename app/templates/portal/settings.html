@@ -1,0 +1,527 @@
+{% extends "portal/base.html" %}
+{% block title %}Settings{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/settings.css') }}">{% endblock %}
+{% block content %}
+{% from "_ui.html" import icon, logo %}
+{% set THEME_IC = {'light': 'sun', 'dark': 'moon', 'system': 'monitor'} %}
+{% set sections = [
+  ('account', 'Account', 'user', 'Profile and sign-in'),
+  ('appearance', 'Appearance', 'sun', themes[prefs.theme] ~ ' · ' ~ densities[prefs.density] ~ ' layout'),
+  ('personal', 'Personalisation', 'globe', 'Languages and defaults'),
+  ('notifications', 'Notifications', 'bell', 'Reminder alerts'),
+  ('accessibility', 'Accessibility', 'person', 'Comfort Mode, text size'),
+  ('privacy', 'Privacy & Security', 'shield', 'Your data and sharing'),
+  ('data', 'Data & Reports', 'database', 'Reports and exports'),
+  ('about', 'About', 'info', 'Version and help'),
+] %}
+{% macro switch(field, label_id, on, desc_id='') -%}
+<button type="button" class="sw" role="switch" aria-checked="{{ 'true' if on else 'false' }}" data-pref="{{ field }}" aria-labelledby="{{ label_id }}"{% if desc_id %} aria-describedby="{{ desc_id }}"{% endif %}><span class="sw-track"><span class="sw-knob"></span></span></button>
+{%- endmacro %}
+{% macro row(id, title, desc, field, on, ic='') -%}
+<div class="st-row">
+  {% if ic %}<span class="st-row-ic" aria-hidden="true">{{ icon(ic) }}</span>{% endif %}
+  <div class="st-row-txt"><b id="{{ id }}">{{ title }}</b>{% if desc %}<p id="{{ id }}-d">{{ desc }}</p>{% endif %}</div>
+  {{ switch(field, id, on, id ~ '-d' if desc else '') }}
+</div>
+{%- endmacro %}
+
+<div class="st" id="settings" data-prefs='{{ pj|tojson }}'>
+<header class="st-head">
+  <div>
+    <p class="eyebrow">Account</p>
+    <h1>Settings</h1>
+    <p class="muted">Make WoundScan AI comfortable for you: how it looks, how it reminds you, and what you share.</p>
+  </div>
+  <p class="st-save" id="stSave" role="status" aria-live="polite"><span class="st-save-ic">{{ icon('check') }}</span><span data-save-text>Changes save automatically</span></p>
+</header>
+
+<section class="st-glance" aria-label="Your current setup">
+  <a href="#appearance" class="st-gl" data-go="appearance">
+    <span class="st-gl-ic" data-glance-ic>{{ icon(THEME_IC[prefs.theme]) }}</span>
+    <span><small>Theme</small><b data-glance="theme">{{ themes[prefs.theme] }}</b></span></a>
+  <a href="#accessibility" class="st-gl" data-go="accessibility">
+    <span class="st-gl-ic">{{ icon('person') }}</span>
+    <span><small>Comfort Mode</small><b data-glance="comfort">{{ 'On' if prefs.comfort else 'Off' }}</b></span></a>
+  <a href="#notifications" class="st-gl" data-go="notifications">
+    <span class="st-gl-ic">{{ icon('bell') }}</span>
+    <span><small>Reminder alerts</small><b data-glance="alerts">{% if not prefs.in_app_alerts %}Off{% elif prefs.alerts_snoozed_until and prefs.alerts_snoozed_until > now %}Snoozed{% else %}On in the app{% endif %}</b></span></a>
+  <a href="#privacy" class="st-gl" data-go="privacy">
+    <span class="st-gl-ic">{{ icon('shield') }}</span>
+    <span><small>Assistant access</small><b data-glance="share">{{ 'Can read my records' if prefs.share_ai_records else 'General answers only' }}</b></span></a>
+</section>
+
+<div class="st-layout">
+  <nav class="st-nav" aria-label="Settings sections">
+    <ul role="list">
+      {% for key, label, ic, sub in sections %}
+      <li><a href="#{{ key }}" class="st-tab" data-tab="{{ key }}">
+        <span class="st-tab-ic" aria-hidden="true">{{ icon(ic) }}</span>
+        <span class="st-tab-txt"><b>{{ label }}</b><small{% if key == 'appearance' %} data-sum="appearance"{% endif %}>{{ sub }}</small></span>
+        <span class="st-tab-go" aria-hidden="true">{{ icon('chevron-right') }}</span></a></li>
+      {% endfor %}
+    </ul>
+  </nav>
+
+  <div class="st-panels">
+
+  {# ------------------------------------------------------------------ ACCOUNT #}
+  <section class="st-panel" id="account" data-panel aria-labelledby="h-account" tabindex="-1">
+    <div class="st-panel-head"><span class="st-ph-ic">{{ icon('user') }}</span><div><h2 id="h-account">Account</h2><p>Your profile, sign-in and password.</p></div></div>
+
+    <div class="st-card st-profile">
+      <span class="st-avatar" aria-hidden="true">{{ (current_user.name or '?')[:1]|upper }}</span>
+      <div class="st-profile-txt">
+        <b>{{ current_user.name }}</b>
+        <span>{{ current_user.email }}</span>
+        <span class="st-badges">
+          {% if google %}<span class="st-badge">{{ icon('check-circle') }}Google sign-in</span>{% else %}<span class="st-badge">{{ icon('key') }}Email &amp; password</span>{% endif %}
+          {% if current_user.created_at %}<span class="st-badge muted">Member since {{ current_user.created_at|datefmt('%b %Y') }}</span>{% endif %}
+        </span>
+      </div>
+      <a class="btn" href="{{ url_for('portal.profile') }}">{{ icon('user') }}View and edit profile</a>
+    </div>
+
+    <div class="st-card">
+      <div class="st-card-head"><h3>{{ icon('key') }}Password</h3></div>
+      {% if google %}<p class="st-note">You sign in with Google, so your Google account manages your password. If you also created a WoundScan AI password with this email, you can change it here.</p>{% endif %}
+      <details class="st-disclose">
+        <summary class="btn">{{ icon('lock') }}Change password</summary>
+        <form method="post" action="{{ url_for('settings.change_password') }}" class="st-form" autocomplete="on">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="text" name="username" value="{{ current_user.email }}" autocomplete="username" hidden>
+          <label>Current password<input type="password" name="current_password" autocomplete="current-password" required></label>
+          <div class="st-form-row">
+            <label>New password<input type="password" name="new_password" minlength="8" autocomplete="new-password" required aria-describedby="pwHint"></label>
+            <label>Repeat new password<input type="password" name="confirm_password" minlength="8" autocomplete="new-password" required></label>
+          </div>
+          <p class="st-hint" id="pwHint">At least 8 characters.</p>
+          <div><button class="btn primary">{{ icon('save') }}Save new password</button></div>
+        </form>
+      </details>
+    </div>
+
+    <div class="st-card">
+      <div class="st-card-head"><h3>{{ icon('smartphone') }}Signed-in session</h3></div>
+      <div class="st-session">
+        <span class="st-session-ic">{{ icon('monitor') }}</span>
+        <div><b>This device · {{ browser }}</b><p>Signed in now</p></div>
+        <span class="st-pill good">Current</span>
+      </div>
+      <p class="st-note">WoundScan AI doesn't keep a list of your other signed-in devices, so it can't sign them out from here. Signing out ends the session in this browser.</p>
+      <form method="post" action="{{ url_for('auth.logout') }}">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <button class="btn">{{ icon('logout') }}Sign out</button>
+      </form>
+    </div>
+
+    <a class="st-link-card" href="#privacy" data-go="privacy">
+      <span class="st-row-ic">{{ icon('user-x') }}</span>
+      <span><b>Delete my account</b><small>Ask for your account and records to be deleted. This is in Privacy &amp; Security.</small></span>
+      {{ icon('chevron-right') }}
+    </a>
+  </section>
+
+  {# ------------------------------------------------------------------ APPEARANCE #}
+  <section class="st-panel" id="appearance" data-panel aria-labelledby="h-appearance" tabindex="-1">
+    <div class="st-panel-head"><span class="st-ph-ic">{{ icon('sun') }}</span><div><h2 id="h-appearance">Appearance</h2><p>Changes apply straight away, on every page.</p></div></div>
+
+    <div class="st-card">
+      <div class="st-card-head"><h3 id="themeLabel">Theme</h3><p class="st-sub" data-system-note{{ ' hidden' if prefs.theme != 'system' }}>Following your device: <b data-system-now>…</b></p></div>
+      <div class="th-grid" role="radiogroup" aria-labelledby="themeLabel">
+        {% for key, label in themes.items() %}
+        <label class="th-card">
+          <input type="radio" name="theme" value="{{ key }}" data-pref-radio="theme" {{ 'checked' if prefs.theme == key }}>
+          <span class="th-mock th-{{ key }}" aria-hidden="true">
+            <span class="th-half">
+              <span class="tm-side"><i></i><i></i><i></i><i></i></span>
+              <span class="tm-main"><span class="tm-bar"></span><span class="tm-hero"></span><span class="tm-cards"><span></span><span></span></span><span class="tm-btn"></span></span>
+            </span>
+            {% if key == 'system' %}<span class="th-half th-half-dark">
+              <span class="tm-side"><i></i><i></i><i></i><i></i></span>
+              <span class="tm-main"><span class="tm-bar"></span><span class="tm-hero"></span><span class="tm-cards"><span></span><span></span></span><span class="tm-btn"></span></span>
+            </span>{% endif %}
+          </span>
+          <span class="th-foot">
+            <span class="th-ic">{{ icon(THEME_IC[key]) }}</span>
+            <span><b>{{ label }}</b><small>{{ {'light': 'Warm cream and coral', 'dark': 'Warm cocoa tones', 'system': 'Matches your device'}[key] }}</small></span>
+            <span class="th-check" aria-hidden="true">{{ icon('check') }}</span>
+          </span>
+        </label>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="st-card">
+      <div class="st-card-head"><h3 id="densityLabel">Layout spacing</h3><p class="st-sub">How much room cards and lists get.</p></div>
+      <div class="dn-grid" role="radiogroup" aria-labelledby="densityLabel">
+        {% for key, label in densities.items() %}
+        <label class="dn-card">
+          <input type="radio" name="density" value="{{ key }}" data-pref-radio="density" {{ 'checked' if prefs.density == key }}>
+          <span class="dn-viz dn-{{ key }}" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span class="dn-txt"><b>{{ label }}</b><small>{{ {'standard': 'Balanced (default)', 'comfortable': 'More breathing room', 'compact': 'More on screen'}[key] }}</small></span>
+        </label>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="st-card st-preview" aria-label="Live preview">
+      <div class="st-card-head"><h3>Live preview</h3><p class="st-sub">This sample uses your current settings.</p></div>
+      <div class="pv">
+        <div class="pv-card">
+          <div class="pv-top"><span class="t-ic">{{ icon('chart') }}</span><div><b>Healing progress</b><small>Left heel wound · sample</small></div><span class="pv-chip">Patient-reported</span></div>
+          <div class="pv-stats"><div><small>Latest area</small><b>— cm²</b></div><div><small>Photos</small><b>—</b></div><div><small>Last check-in</small><b>—</b></div></div>
+          <div class="pv-bar"><span></span></div>
+          <div class="pv-act"><span class="btn primary small">{{ icon('camera') }}Upload photo</span><span class="btn small">View history</span></div>
+        </div>
+        <p class="st-hint">Sample layout only. It shows no real measurements.</p>
+      </div>
+    </div>
+  </section>
+
+  {# ------------------------------------------------------------------ PERSONALISATION #}
+  <section class="st-panel" id="personal" data-panel aria-labelledby="h-personal" tabindex="-1">
+    <div class="st-panel-head"><span class="st-ph-ic">{{ icon('globe') }}</span><div><h2 id="h-personal">Personalisation</h2><p>Languages and everyday defaults.</p></div></div>
+
+    <div class="st-card">
+      <div class="st-card-head"><h3 id="uiLangLabel">App language</h3><p class="st-sub">The language of menus and pages.</p></div>
+      <div class="lg-list" role="radiogroup" aria-labelledby="uiLangLabel">
+        {% for code, label in ui_langs.items() %}
+        {% set ok = code in ui_available %}
+        <label class="lg-opt{{ ' off' if not ok }}">
+          <input type="radio" name="ui_lang" value="{{ code }}" data-pref-radio="ui_lang" {{ 'checked' if prefs.ui_lang == code }} {{ 'disabled' if not ok }}>
+          <span class="lg-name">{{ label }}</span>
+          {% if not ok %}<span class="st-pill">Not translated yet</span>{% endif %}
+          <span class="lg-dot" aria-hidden="true"></span>
+        </label>
+        {% endfor %}
+      </div>
+      <p class="st-note">The app's pages are only available in English at the moment. The assistant and voice typing below already work in Tamil, Telugu and Kannada.</p>
+    </div>
+
+    <div class="st-card">
+      <div class="st-card-head"><h3>Languages that already work</h3></div>
+      <div class="st-row">
+        <span class="st-row-ic" aria-hidden="true">{{ icon('sparkles') }}</span>
+        <div class="st-row-txt"><b id="chatLangL">Assistant reply language</b><p>The AI assistant answers in this language. “Automatic” replies in the language you write in.</p></div>
+        <select class="st-select" data-pref-select="chat_lang" aria-labelledby="chatLangL">
+          <option value="auto" {{ 'selected' if pj.chat_lang == 'auto' }}>Automatic</option>
+          {% for code, label in chat_langs.items() %}<option value="{{ code }}" {{ 'selected' if pj.chat_lang == code }}>{{ label }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="st-row">
+        <span class="st-row-ic" aria-hidden="true">{{ icon('mic') }}</span>
+        <div class="st-row-txt"><b id="voiceLangL">Voice typing language</b><p>The language already chosen when you press Speak in the Daily Wound Journal. You can still change it there.</p></div>
+        <select class="st-select" data-pref-select="voice_lang" aria-labelledby="voiceLangL">
+          {% for code, label in voice_langs.items() %}<option value="{{ code }}" {{ 'selected' if prefs.voice_lang == code }}>{{ label }}</option>{% endfor %}
+        </select>
+      </div>
+    </div>
+
+    <div class="st-card st-shortcuts">
+      <div class="st-card-head"><h3>Look and feel</h3></div>
+      <a href="#appearance" data-go="appearance" class="st-link-row"><span class="st-row-ic">{{ icon('sun') }}</span><span><b>Theme and layout</b><small data-sum="appearance">{{ themes[prefs.theme] }} · {{ densities[prefs.density] }} layout</small></span>{{ icon('chevron-right') }}</a>
+      <a href="#accessibility" data-go="accessibility" class="st-link-row"><span class="st-row-ic">{{ icon('type') }}</span><span><b>Text size and Comfort Mode</b><small data-sum="text">{{ text_sizes[prefs.text_size] }} text{{ ' · Comfort Mode on' if prefs.comfort }}</small></span>{{ icon('chevron-right') }}</a>
+      <a href="#notifications" data-go="notifications" class="st-link-row"><span class="st-row-ic">{{ icon('clock') }}</span><span><b>Preferred reminder time</b><small data-sum="rtime">{{ prefs.reminder_time or 'Not set' }}</small></span>{{ icon('chevron-right') }}</a>
+    </div>
+  </section>
+
+  {# ------------------------------------------------------------------ NOTIFICATIONS #}
+  <section class="st-panel" id="notifications" data-panel aria-labelledby="h-notifications" tabindex="-1">
+    <div class="st-panel-head"><span class="st-ph-ic">{{ icon('bell') }}</span><div><h2 id="h-notifications">Notifications</h2><p>Choose which Care Reminders alert you, and when.</p></div></div>
+
+    {% set snoozing = prefs.alerts_snoozed_until and prefs.alerts_snoozed_until > now %}
+    <div class="nt-status {{ 'off' if not prefs.in_app_alerts else 'snooze' if snoozing or quiet_now else 'on' }}" data-alert-status>
+      <span class="nt-status-ic">{{ icon('alarm') }}</span>
+      <div>
+        {% if not prefs.in_app_alerts %}<b>Reminder alerts are off</b><p>Your reminders are still listed in Care Reminders.</p>
+        {% elif snoozing %}<b>Alerts snoozed until {{ prefs.alerts_snoozed_until|datefmt('%a %d %b, %H:%M') }}</b><p>Nothing is lost; alerts come back after that.</p>
+        {% elif quiet_now %}<b>Quiet hours right now</b><p>Alerts are paused until {{ prefs.quiet_end }}.</p>
+        {% else %}<b>Alerts are on</b><p>{% if alerts_now %}{{ alerts_now|length }} reminder{{ 's' if alerts_now|length != 1 }} would show an alert now.{% else %}No reminder needs an alert right now.{% endif %}</p>{% endif %}
+      </div>
+      {% if snoozing %}
+      <form method="post" action="{{ url_for('settings.snooze_alerts') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn small" name="for" value="clear">Resume alerts</button></form>
+      {% elif prefs.in_app_alerts %}
+      <form method="post" action="{{ url_for('settings.snooze_alerts') }}" class="nt-snooze"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <span class="sr-only">Snooze all reminder alerts</span>
+        <button class="btn small" name="for" value="1h">{{ icon('clock') }}Snooze 1 hour</button>
+        <button class="btn small" name="for" value="tomorrow">Until tomorrow</button></form>
+      {% endif %}
+    </div>
+
+    <div class="st-card">
+      {{ row('alertsL', 'In-app reminder alerts', 'A banner at the top of WoundScan AI pages when a reminder is due or overdue.', 'in_app_alerts', prefs.in_app_alerts, 'alarm') }}
+    </div>
+
+    <div class="st-card" data-needs-alerts>
+      <div class="st-card-head"><h3>Reminder types</h3><p class="st-sub">Turn off a type to stop its alerts. The reminders themselves stay in Care Reminders.</p></div>
+      {% for kind, (label, ic) in remind_labels.items() %}
+      <div class="st-row">
+        <span class="st-row-ic" aria-hidden="true">{{ icon(ic) }}</span>
+        <div class="st-row-txt"><b id="rk-{{ kind }}">{{ label }}</b><p>{{ by_kind[kind] }} active reminder{{ 's' if by_kind[kind] != 1 }}</p></div>
+        {{ switch('remind_' ~ kind, 'rk-' ~ kind, prefs['remind_' ~ kind]) }}
+      </div>
+      {% endfor %}
+    </div>
+
+    <div class="st-card" data-needs-alerts>
+      <div class="st-card-head"><h3>Timing</h3></div>
+      <div class="st-row">
+        <span class="st-row-ic" aria-hidden="true">{{ icon('clock') }}</span>
+        <div class="st-row-txt"><b id="rtL">Preferred reminder time</b><p>Filled in for you when you add a reminder. Reminders without a time alert from this time on the day they are due.</p></div>
+        <span class="st-time"><input type="time" data-pref-time="reminder_time" value="{{ prefs.reminder_time or '' }}" aria-labelledby="rtL"><button type="button" class="btn small ghost" data-clear-time="reminder_time" aria-label="Clear preferred reminder time">{{ icon('x') }}</button></span>
+      </div>
+      <div class="st-row">
+        <span class="st-row-ic" aria-hidden="true">{{ icon('moon') }}</span>
+        <div class="st-row-txt"><b id="qhL">Quiet hours</b><p>No reminder alerts between these times. Set both times to use quiet hours.</p></div>
+        <span class="st-quiet" role="group" aria-labelledby="qhL">
+          <label><span class="sr-only">Quiet hours start</span><input type="time" data-pref-time="quiet_start" value="{{ prefs.quiet_start or '' }}"></label>
+          <span aria-hidden="true">to</span>
+          <label><span class="sr-only">Quiet hours end</span><input type="time" data-pref-time="quiet_end" value="{{ prefs.quiet_end or '' }}"></label>
+          <button type="button" class="btn small ghost" data-clear-quiet aria-label="Turn off quiet hours">{{ icon('x') }}</button>
+        </span>
+      </div>
+    </div>
+
+    <div class="st-card">
+      <div class="st-card-head"><h3>How you're notified</h3></div>
+      <ul class="nt-methods" role="list">
+        <li class="ok"><span class="st-row-ic">{{ icon('monitor') }}</span><span><b>Alert inside WoundScan AI</b><small>Shown while you use the app</small></span><span class="st-pill good">Available</span></li>
+        <li><span class="st-row-ic">{{ icon('mail') }}</span><span><b>Email, text message or phone push</b><small>WoundScan AI doesn't send messages outside the app</small></span><span class="st-pill">Not available</span></li>
+      </ul>
+      <div class="st-row">
+        <span class="st-row-ic" aria-hidden="true">{{ icon('bell') }}</span>
+        <div class="st-row-txt"><b id="baL">Browser notifications</b><p id="baL-d">A system notification when a reminder alert appears, while WoundScan AI is open in a browser tab (it can be in the background). Your browser asks for permission first. Quiet hours and the types above still apply.</p>
+          <p class="st-hint" data-notify-perm hidden></p></div>
+        {{ switch('browser_alerts', 'baL', prefs.browser_alerts, 'baL-d') }}
+      </div>
+      <div class="st-row">
+        <span class="st-row-ic" aria-hidden="true">{{ icon('globe') }}</span>
+        <div class="st-row-txt"><b>Timezone for reminders</b><p>Reminder dates and times use <span data-tz-saved>{{ prefs.timezone or 'this computer’s time' }}</span>. It is taken from your device the first time you open WoundScan AI.</p>
+          <p class="st-hint" data-tz-diff hidden>This device is set to <b data-tz-device></b>. <button type="button" class="btn small ghost" data-tz-use>Use this device's timezone</button></p></div>
+      </div>
+    </div>
+
+    <div class="st-card st-manage">
+      <div><b>Manage your reminders</b>
+        <p>Add, finish, snooze or delete dressing, medication and appointment reminders in Care Reminders. WoundScan AI never sets medication or dressing times for you: the times come from you or your care team.</p>
+        {% if snoozed %}<p class="st-hint">{{ snoozed|length }} reminder alert{{ 's are' if snoozed|length != 1 else ' is' }} snoozed on its own.</p>{% endif %}</div>
+      <a class="btn primary" href="{{ url_for('portal.reminders') }}">{{ icon('alarm') }}Open Care Reminders</a>
+    </div>
+  </section>
+
+  {# ------------------------------------------------------------------ ACCESSIBILITY #}
+  <section class="st-panel" id="accessibility" data-panel aria-labelledby="h-accessibility" tabindex="-1">
+    <div class="st-panel-head"><span class="st-ph-ic">{{ icon('person') }}</span><div><h2 id="h-accessibility">Accessibility</h2><p>Make pages easier to read and use. Works in light and dark themes.</p></div></div>
+
+    <div class="cm {{ 'on' if prefs.comfort }}" data-comfort-card>
+      <div class="cm-txt">
+        <span class="cm-tag">{{ icon('sparkles') }}Smart Comfort Mode</span>
+        <h3>Bigger, clearer and calmer</h3>
+        <p>Designed for anyone who finds small text or small buttons hard to use. Your pages keep the same layout and information.</p>
+        <ul class="cm-list" role="list">
+          <li>{{ icon('check') }}Larger text throughout</li>
+          <li>{{ icon('check') }}Bigger buttons and boxes that are easier to tap</li>
+          <li>{{ icon('check') }}More space between things you can press</li>
+          <li>{{ icon('check') }}Main actions and keyboard focus stand out</li>
+          <li>{{ icon('check') }}A larger assistant button with its label always visible</li>
+        </ul>
+        <div class="cm-act">
+          <span class="cm-switch">{{ switch('comfort', 'cmL', prefs.comfort) }}<b id="cmL" data-comfort-label>{{ 'Comfort Mode is on' if prefs.comfort else 'Turn on Comfort Mode' }}</b></span>
+          <button type="button" class="btn small" data-comfort-try{{ ' hidden' if prefs.comfort }}>{{ icon('eye') }}Preview on this page</button>
+        </div>
+      </div>
+      <div class="cm-compare" aria-hidden="true">
+        <figure class="cm-fig"><figcaption>Standard</figcaption>
+          <div class="cm-sample"><b>Dressing change</b><span>Today · 09:00</span><i class="cm-b">Done</i></div></figure>
+        <figure class="cm-fig big"><figcaption>Comfort Mode</figcaption>
+          <div class="cm-sample"><b>Dressing change</b><span>Today · 09:00</span><i class="cm-b">Done</i></div></figure>
+      </div>
+    </div>
+    <div class="cm-previewbar" data-comfort-bar hidden role="status">
+      <span>{{ icon('eye') }}Previewing Comfort Mode. It is not saved yet.</span>
+      <span><button type="button" class="btn small primary" data-comfort-keep>Keep it on</button><button type="button" class="btn small" data-comfort-cancel>Go back</button></span>
+    </div>
+
+    <div class="st-card">
+      <div class="st-card-head"><h3 id="tsLabel">Text size</h3><p class="st-sub" data-ts-note{{ ' hidden' if not prefs.comfort }}>Comfort Mode uses at least Large.</p></div>
+      <div class="ts">
+        <span class="ts-a sm" aria-hidden="true">A</span>
+        <div class="ts-track">
+          <input type="range" min="0" max="3" step="1" value="{{ ['md','lg','xl','xxl'].index(prefs.text_size) }}" data-text-range aria-labelledby="tsLabel" aria-valuetext="{{ text_sizes[prefs.text_size] }}">
+          <div class="ts-ticks" aria-hidden="true">{% for k, v in text_sizes.items() %}<span>{{ v }}</span>{% endfor %}</div>
+        </div>
+        <span class="ts-a lg" aria-hidden="true">A</span>
+      </div>
+      <p class="ts-sample">Your wound photo was saved. You can add a note for your doctor.</p>
+    </div>
+
+    <div class="st-card">
+      {{ row('hcL', 'High contrast', 'Darker text and stronger borders (lighter text in the dark theme). Links are underlined.', 'high_contrast', prefs.high_contrast, 'contrast') }}
+      {{ row('rmL', 'Reduce motion', 'Stops animations and sliding effects. If your device asks for less motion, WoundScan AI already follows that.', 'reduce_motion', prefs.reduce_motion, 'move') }}
+      {{ row('sfL', 'Stronger focus outline', 'A thick, clear outline around the item you reach with the Tab key.', 'strong_focus', prefs.strong_focus, 'target') }}
+    </div>
+
+    <div class="st-card">
+      <div class="st-card-head"><h3>{{ icon('sliders') }}Using a keyboard</h3></div>
+      <dl class="kb">
+        <div><dt><kbd>Tab</kbd></dt><dd>Move to the next button, link or box. <kbd>Shift</kbd> + <kbd>Tab</kbd> goes back.</dd></div>
+        <div><dt><kbd>Enter</kbd> / <kbd>Space</kbd></dt><dd>Press the selected button or switch.</dd></div>
+        <div><dt><kbd>Esc</kbd></dt><dd>Close a window, menu or the assistant.</dd></div>
+        <div><dt><kbd>Tab</kbd> on a new page</dt><dd>Shows “Skip to main content” to jump past the menu.</dd></div>
+      </dl>
+    </div>
+  </section>
+
+  {# ------------------------------------------------------------------ PRIVACY #}
+  <section class="st-panel" id="privacy" data-panel aria-labelledby="h-privacy" tabindex="-1">
+    <div class="st-panel-head"><span class="st-ph-ic">{{ icon('shield') }}</span><div><h2 id="h-privacy">Privacy &amp; Security</h2><p>Your Privacy Control Centre: what is kept, who can see it, and what you share.</p></div></div>
+
+    <div class="st-card">
+      <div class="st-card-head"><h3>What WoundScan AI keeps for you</h3><p class="st-sub">Counted from your account just now.</p></div>
+      <div class="pc-grid">
+        {% for n, label, ic in [(counts.wounds, 'Wounds', 'bandage'), (counts.photos, 'Wound photos', 'camera'), (counts.journal, 'Journal entries', 'book'),
+                               (counts.treatments, 'Treatments', 'pill'), (counts.medications, 'Medicines', 'clipboard'), (counts.reminders, 'Open reminders', 'alarm'),
+                               (counts.reports, 'Medical reports', 'report'), (counts.chats, 'Assistant chats', 'sparkles')] %}
+        <div class="pc-stat"><span>{{ icon(ic) }}</span><b>{{ n }}</b><small>{{ label }}</small></div>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="pc-explain">
+      <div class="pc-x"><span class="st-row-ic">{{ icon('database') }}</span><div><b>Your medical records</b><p>Wounds, measurements, journal, treatments, medicines and reminders are stored in WoundScan AI's database, linked to your account.</p></div></div>
+      <div class="pc-x"><span class="st-row-ic">{{ icon('image-plus') }}</span><div><b>Your wound photos</b><p>Saved as picture files on the WoundScan AI server ({{ photo_size }} in total, including the outline images made when a photo is measured). A photo opens only when you are signed in to your own account.</p></div></div>
+      <div class="pc-x"><span class="st-row-ic">{{ icon('lock') }}</span><div><b>Who can see them</b><p>Only you. Every page, photo and report checks that it belongs to the signed-in account before it is shown.</p></div></div>
+      <div class="pc-x"><span class="st-row-ic">{{ icon('sparkles') }}</span><div><b>AI features</b><p>When you ask the assistant a question or use AI photo analysis, your question or photo and the relevant parts of your record go to the AI service WoundScan AI uses (OpenRouter). Your name, email and record number are not sent.{% if not ai_ready %} AI features are switched off on this installation right now.{% endif %}</p></div></div>
+    </div>
+
+    <div class="st-card">
+      <div class="st-card-head"><h3>Your sharing choices</h3><p class="st-sub">You can change these at any time.</p></div>
+      {{ row('shAi', 'Let the assistant use my health records', 'On: the assistant can read your wounds, photos’ measurements, journal, treatments and reminders to answer about you. Off: it answers general questions only and can’t see your records.', 'share_ai_records', prefs.share_ai_records, 'sparkles') }}
+      {{ row('shRep', 'Include my Daily Wound Journal in medical reports', 'On: new medical reports include a “Patient-Reported Daily Wound Journal” section. Off: new reports say you chose not to include it. Reports made earlier don’t change.', 'share_journal_reports', prefs.share_journal_reports, 'report') }}
+      {{ row('shDemo', 'Demo Mode (demonstration only)', 'On: a clearly labelled synthetic “DEMO PRESCRIPTION – NOT A REAL PRESCRIPTION” can be added in Treatment Tracker and is shown by the assistant and in new medical reports, always kept apart from your real records. Off (real patient mode): only prescriptions recorded by your clinician are shown.', 'demo_mode', prefs.demo_mode, 'note') }}
+    </div>
+
+    <div class="st-card">
+      <div class="st-card-head"><h3>Copies of your information</h3></div>
+      <div class="st-row">
+        <span class="st-row-ic" aria-hidden="true">{{ icon('file-json') }}</span>
+        <div class="st-row-txt"><b>Download my data</b><p>A file with everything stored for your account (records, entries, reminders, chats). Photos and recordings are listed by date; you can download photos from the app.</p></div>
+        <a class="btn" href="{{ url_for('settings.export_data') }}" download>{{ icon('download') }}Download</a>
+      </div>
+      <div class="st-row">
+        <span class="st-row-ic" aria-hidden="true">{{ icon('report') }}</span>
+        <div class="st-row-txt"><b>Medical reports (PDF)</b><p>Make and download a report for your doctor in Medical Reports.</p></div>
+        <a class="btn" href="{{ url_for('portal.reports') }}">Open</a>
+      </div>
+    </div>
+
+    <div class="st-card st-danger">
+      <div class="st-card-head"><h3>{{ icon('user-x') }}Delete my account</h3></div>
+      {% if prefs.deletion_requested_at %}
+      <p class="st-note warn">You asked for your account to be deleted on {{ prefs.deletion_requested_at|datefmt('%d %b %Y, %H:%M') }}. The request is saved on your account. WoundScan AI doesn't delete accounts automatically, so <b>nothing has been deleted yet</b> and you can keep using the app.</p>
+      <form method="post" action="{{ url_for('settings.deletion_request') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="cancel">
+        <button class="btn">{{ icon('refresh') }}Withdraw my request</button></form>
+      {% else %}
+      <p>This asks for your account, wounds, photos and all other records to be deleted. WoundScan AI doesn't delete accounts automatically: the request is saved on your account, and nothing is removed until it is carried out. Download your data first if you want a copy.</p>
+      <p class="st-hint">To remove one wound and its photos now, open it in My Wounds and choose Delete.</p>
+      <details class="st-disclose">
+        <summary class="btn danger">{{ icon('user-x') }}Request account deletion</summary>
+        <form method="post" action="{{ url_for('settings.deletion_request') }}" class="st-form">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <label>Type <b>DELETE</b> to confirm<input name="confirm" autocomplete="off" required pattern="DELETE" aria-describedby="delHint"></label>
+          <p class="st-hint" id="delHint">You can withdraw the request afterwards.</p>
+          <div><button class="btn danger-solid">Send deletion request</button></div>
+        </form>
+      </details>
+      {% endif %}
+    </div>
+  </section>
+
+  {# ------------------------------------------------------------------ DATA & REPORTS #}
+  <section class="st-panel" id="data" data-panel aria-labelledby="h-data" tabindex="-1">
+    <div class="st-panel-head"><span class="st-ph-ic">{{ icon('database') }}</span><div><h2 id="h-data">Data &amp; Reports</h2><p>Your reports and records, in one place.</p></div></div>
+
+    <div class="dr-grid">
+      <a class="dr-card" href="{{ url_for('portal.reports') }}">
+        <span class="dr-ic">{{ icon('report') }}</span><b>Medical reports</b>
+        <small>{{ reports_count }} report{{ 's' if reports_count != 1 }} saved · PDF for your doctor</small>
+        <span class="link-more">Open Medical Reports {{ icon('arrow-right') }}</span></a>
+      <a class="dr-card" href="{{ url_for('portal.wounds') }}">
+        <span class="dr-ic">{{ icon('bandage') }}</span><b>Wound records</b>
+        <small>{{ counts.wounds }} wound{{ 's' if counts.wounds != 1 }} · {{ counts.photos }} photo{{ 's' if counts.photos != 1 }}</small>
+        <span class="link-more">Open My Wounds {{ icon('arrow-right') }}</span></a>
+      <a class="dr-card" href="{{ url_for('settings.export_data') }}" download>
+        <span class="dr-ic">{{ icon('file-json') }}</span><b>All my data</b>
+        <small>One file with everything stored for your account</small>
+        <span class="link-more">Download {{ icon('download') }}</span></a>
+    </div>
+
+    {% if wounds %}
+    <div class="st-card">
+      <div class="st-card-head"><h3>Measurements by wound</h3><p class="st-sub">A spreadsheet file (CSV) of each wound's photo measurements.</p></div>
+      <ul class="dr-list" role="list">
+        {% for w in wounds %}
+        <li><span class="st-row-ic">{{ icon('bandage') }}</span>
+          <span><b>{{ w.label }}</b><small>{{ w.scans|length }} photo{{ 's' if w.scans|length != 1 }}{{ ' · healed' if w.status == 'healed' }}</small></span>
+          <a class="btn small" href="{{ url_for('portal.wound_detail', wound_id=w.id) }}">Open</a>
+          <a class="btn small" href="{{ url_for('main.export_csv', wound_id=w.id) }}">{{ icon('download') }}CSV</a></li>
+        {% endfor %}
+      </ul>
+    </div>
+    {% endif %}
+
+    <div class="st-card">
+      <div class="st-card-head"><h3>Good to know</h3></div>
+      <ul class="st-facts" role="list">
+        <li>Measurements count only when the photo's scale was confirmed. Others are kept but not measured.</li>
+        <li>Journal entries and symptoms you write are marked as patient-reported in reports.</li>
+        <li>AI photo notes are shown separately and are not clinical measurements.</li>
+      </ul>
+    </div>
+  </section>
+
+  {# ------------------------------------------------------------------ ABOUT #}
+  <section class="st-panel" id="about" data-panel aria-labelledby="h-about" tabindex="-1">
+    <div class="st-panel-head"><span class="st-ph-ic">{{ icon('info') }}</span><div><h2 id="h-about">About WoundScan AI</h2><p>Version, help and the small print.</p></div></div>
+
+    <div class="ab-brand">
+      {{ logo(56) }}
+      <div><b>WoundScan <span>AI</span></b><small>Healing analytics</small></div>
+      <span class="st-pill">Version {{ version }}</span>
+    </div>
+
+    <div class="st-card">
+      <p class="ab-lead">WoundScan AI helps you follow your wound's healing at home. You take photos, the app measures the wound when the photo has a confirmed scale, and you can keep a daily journal, track treatments and reminders, and make reports for your care team.</p>
+    </div>
+
+    <div class="st-card ab-links">
+      <a class="st-link-row" href="{{ url_for('portal.help') }}"><span class="st-row-ic">{{ icon('help') }}</span><span><b>Help &amp; Support</b><small>Guides and how to get in touch</small></span>{{ icon('chevron-right') }}</a>
+      <details class="ab-doc">
+        <summary class="st-link-row"><span class="st-row-ic">{{ icon('heart-pulse') }}</span><span><b>Medical disclaimer</b><small>Please read</small></span>{{ icon('chevron-right') }}</summary>
+        <div class="ab-doc-body">
+          <p>WoundScan AI is not a substitute for medical advice, diagnosis or treatment. It does not diagnose conditions or prescribe medicines or dressings.</p>
+          <p>Measurements depend on the photo and its scale. AI notes are estimates, not clinical measurements, and have not been checked by a clinician unless a report says so.</p>
+          <p>Contact your doctor or nurse if your wound gets worse, or if you notice more pain, redness, swelling, discharge, a bad smell, bleeding or a fever. In an emergency, call your local emergency number.</p>
+        </div>
+      </details>
+      <details class="ab-doc">
+        <summary class="st-link-row"><span class="st-row-ic">{{ icon('shield') }}</span><span><b>Privacy summary</b><small>How your information is used</small></span>{{ icon('chevron-right') }}</summary>
+        <div class="ab-doc-body">
+          <p>Your records are stored by WoundScan AI and linked to your account. Only your signed-in account can open them. When you use AI features, the question or photo and the relevant parts of your record are sent to the AI service, without your name, email or record number.</p>
+          <p>You control what the assistant may read and whether your journal goes into reports in <a href="#privacy" data-go="privacy">Privacy &amp; Security</a>. A formal privacy policy has not been published for this installation.</p>
+        </div>
+      </details>
+      <details class="ab-doc">
+        <summary class="st-link-row"><span class="st-row-ic">{{ icon('clipboard') }}</span><span><b>Terms of use</b><small>Status</small></span>{{ icon('chevron-right') }}</summary>
+        <div class="ab-doc-body">
+          <p>No terms and conditions document has been published for this installation of WoundScan AI yet. Until it is, please use the app together with the advice of your care team and the medical disclaimer above.</p>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  </div>
+</div>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/settings.js') }}"></script>{% endblock %}

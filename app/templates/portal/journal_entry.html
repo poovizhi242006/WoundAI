@@ -1,0 +1,96 @@
+{% extends "portal/base.html" %}
+{% block title %}Journal · {{ entry.entry_date|datefmt }}{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/journal.css') }}">{% endblock %}
+{% block content %}
+{% from "_ui.html" import icon %}
+{% from "portal/_journal_ui.html" import state_chip, pain_badge %}
+{% set e = entry %}
+<div class="jr">
+<header class="p-head">
+  <div><p class="eyebrow"><a href="{{ url_for('portal.journal', tab='journey', wound=e.wound_id if patient.wounds|length > 1 else none) }}">Daily Wound Journal</a></p>
+    <h1>{{ e.title or 'Daily check-in' }}</h1>
+    <p class="muted">{{ e.entry_date|datefmt('%A, %d %B %Y') }}{{ ' at ' ~ e.entry_time if e.entry_time }} · {{ e.wound.label }}</p></div>
+  <div class="p-head-actions">
+    <a class="btn primary" href="{{ url_for('journal.edit', eid=e.id) }}">{{ icon('note') }}Edit</a>
+  </div>
+</header>
+
+<div class="jr-entry-meta">
+  <span class="pill neutral">{{ icon('user') }}Patient-reported</span>
+  {% if e.is_draft %}<span class="pill warning">Draft · not counted in your trends yet</span>{% endif %}
+  {% if e.voice_used %}<span class="pill ai">{{ icon('mic') }}Dictated by voice{{ ' (' ~ langs[e.voice_lang] ~ ')' if e.voice_lang in langs }}</span>{% endif %}
+  <small class="muted">Written {{ e.created_at|datefmt('%d %b %Y %H:%M') }}{{ ' · last changed ' ~ e.updated_at|datefmt('%d %b %Y %H:%M') if e.updated_at and e.created_at and (e.updated_at - e.created_at).total_seconds() > 60 }}</small>
+</div>
+
+{% if care_note %}<div class="jr-care">{{ icon('alert') }}<p>{{ care_note }}</p></div>{% endif %}
+
+<div class="jr-entry-grid">
+  <div>
+    <section class="card">
+      <h2 class="jr-h">{{ icon('activity') }}Pain and discomfort</h2>
+      <div class="jr-entry-pain">
+        {% if e.pain is not none %}{{ pain_badge(e.pain) }}<div class="jr-meter" aria-hidden="true"><span style="width: {{ e.pain * 10 }}%"></span></div>
+        {% else %}<p class="muted">No pain level recorded for this day (this is not the same as no pain).</p>{% endif %}
+      </div>
+      {% if e.pain_desc %}<p><b>Description:</b> {{ e.pain_desc }}</p>{% endif %}
+      <p><b>Discomfort:</b> {{ discomfort[e.discomfort] if e.discomfort else 'Not recorded' }}</p>
+      {% set feel = e.answered(feelings) %}
+      {% if feel %}<div class="jr-chips">{% for k, label, s, sl in feel %}{{ state_chip(label, s, states) }}{% endfor %}</div>{% endif %}
+    </section>
+
+    <section class="card">
+      <h2 class="jr-h">{{ icon('eye') }}Changes noticed</h2>
+      {% set ch = e.answered(changes) %}
+      {% if ch %}<div class="jr-chips">{% for k, label, s, sl in ch %}{{ state_chip(label, s, states) }}{% endfor %}</div>
+      {% else %}<p class="muted">No visible changes were recorded for this day.</p>{% endif %}
+      {% if e.observation %}<h3>Observation</h3><p class="jr-prose">{{ e.observation }}</p>{% endif %}
+    </section>
+
+    {% if e.has_reflection %}
+    <section class="card">
+      <h2 class="jr-h">{{ icon('heart-pulse') }}Reflection</h2>
+      {% for k, label in reflections if e[k] %}<h3>{{ label }}</h3><p class="jr-prose">{{ e[k] }}</p>{% endfor %}
+    </section>
+    {% endif %}
+  </div>
+
+  <div>
+    {% if e.audio_path %}
+    <section class="card jr-play">
+      <h2 class="jr-h">{{ icon('mic') }}Voice recording</h2>
+      <audio controls preload="metadata" src="{{ url_for('journal.audio', eid=e.id) }}">Your browser can't play this recording.</audio>
+      <small class="muted">Saved with your consent on {{ e.audio_consent_at|datefmt('%d %b %Y') }}{{ ' · ' ~ e.audio_seconds ~ ' seconds' if e.audio_seconds }}. Only you can play it.</small>
+    </section>
+    {% endif %}
+
+    <section class="card">
+      <h2 class="jr-h">{{ icon('camera') }}Photos</h2>
+      {% if e.photos %}
+      <div class="jr-entry-photos">
+        {% for ph in e.photos %}{% set s = ph.scan %}
+        <figure>
+          <a href="{{ url_for('portal.scan', scan_id=s.id) }}"><img src="{{ url_for('main.scan_file', scan_id=s.id, kind='image') }}" alt="Wound photo taken {{ s.taken_at|datefmt }}" loading="lazy"></a>
+          <figcaption><b>Photo taken {{ s.taken_at|datefmt('%d %b %Y %H:%M') }}</b>{{ ' (date unconfirmed)' if s.date_issue }}
+            <small>Uploaded {{ s.created_at|datefmt('%d %b %Y') if s.created_at else '—' }}</small>
+            {% if ph.note %}<span class="jr-ph-note">“{{ ph.note }}”</span>{% endif %}
+            <span class="jr-ph-ai">{{ icon('sparkles') }}AI image analysis:
+              {% if s.has_measurement %}{{ '%.2f'|format(s.area_cm2) }} cm² (confirmed scale)
+              {% elif s.outlined %}outline found, no confirmed scale, so no measurement
+              {% else %}no measurement{% endif %}
+              · <a href="{{ url_for('portal.scan', scan_id=s.id) }}">open analysis</a></span></figcaption>
+        </figure>
+        {% endfor %}
+      </div>
+      <p class="jr-small muted">The AI analysis belongs to the photo and is separate from what you wrote.</p>
+      {% else %}<p class="muted">No photos attached. <a href="{{ url_for('journal.edit', eid=e.id) }}">Add one</a>.</p>{% endif %}
+    </section>
+  </div>
+</div>
+
+<nav class="jr-pager" aria-label="Other entries for this wound">
+  {% if prev_e %}<a class="btn ghost" href="{{ url_for('journal.view', eid=prev_e.id) }}">← {{ prev_e.entry_date|datefmt }}</a>{% else %}<span></span>{% endif %}
+  <a class="btn ghost" href="{{ url_for('portal.journal', tab='journey', wound=e.wound_id) }}">All entries</a>
+  {% if next_e %}<a class="btn ghost" href="{{ url_for('journal.view', eid=next_e.id) }}">{{ next_e.entry_date|datefmt }} →</a>{% else %}<span></span>{% endif %}
+</nav>
+</div>
+{% endblock %}

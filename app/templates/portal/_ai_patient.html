@@ -1,0 +1,51 @@
+{% from "_ui.html" import icon, empty_state %}
+{% set a = scan.ai %}
+<section class="card ai-card" id="aiPanel" data-url="{{ url_for('main.scan_ai', scan_id=scan.id) }}" data-auto="{{ '1' if ai_enabled() and not a and scan.area_cm2 else '0' }}">
+  <div class="card-head">
+    <div class="card-title"><span class="t-ic">{{ icon('sparkles') }}</span><div><h2>AI analysis</h2><p>{{ 'Reviewed ' ~ (scan.ai_analyzed_at|datefmt) if a and scan.ai_analyzed_at else 'Plain-language review of this photo' }}</p></div></div>
+    {% if ai_enabled() and scan.area_cm2 %}<button type="button" class="btn small" id="aiRun">{{ icon('refresh') if a else icon('sparkles') }}{{ 'Re-run' if a else 'Run' }}</button>{% endif %}
+  </div>
+  {% if not ai_enabled() %}
+    {{ empty_state('sparkles', 'AI analysis is off', 'Measurements and tracking still work without it.', compact=True) }}
+  {% elif not scan.area_cm2 %}
+    {{ empty_state('crosshair', 'No wound detected', 'Try a new photo and draw a box around the wound.', compact=True) }}
+  {% elif not a %}
+    <div class="ai-loading" id="aiStatus"><span class="dots" aria-hidden="true"><i></i><i></i><i></i></span> Analysing…</div>
+  {% else %}
+    {% if a.see_doctor_now %}
+      <div class="banner critical"><span class="banner-ic">{{ icon('alert') }}</span><div><b>Please contact your care team soon.</b> {{ (a.red_flags or [])|join(' ') }}</div></div>
+    {% endif %}
+    <p class="ai-quote">{{ a.patient_summary or a.summary }}</p>
+    {% set risk = (a.infection_risk or '')|lower %}
+    <div class="ai-tags">
+      <span class="badge {{ 'critical' if risk == 'high' else 'warning' if risk == 'moderate' else 'good' if risk == 'low' else 'neutral' }}">Infection risk: {{ a.infection_risk or 'n/a' }}</span>
+      {% if a.healing_stage %}<span class="badge neutral">Stage: {{ a.healing_stage }}</span>{% endif %}
+      {% if a.segmentation_check %}<span class="badge {{ 'good' if a.segmentation_check.outline_accurate else 'warning' }}">{{ '✓ Outline verified' if a.segmentation_check.outline_accurate else '! Check outline' }}</span>{% endif %}
+    </div>
+    {% set cw = a.comparison_with_previous %}
+    {% if cw and compare and cw.previous_scan_id == compare.older.id and (cw.patient_summary or cw.visible_changes) %}
+    <div class="ai-compare" id="aiCompare">
+      <h3>{{ icon('compare') }}Compared with your photo from {{ compare.older.taken_at|datefmt }}</h3>
+      {% if cw.patient_summary %}<p>{{ cw.patient_summary }}</p>{% endif %}
+      {% if cw.visible_changes %}<ul>{% for x in cw.visible_changes %}<li>{{ x }}</li>{% endfor %}</ul>{% endif %}
+      {% if cw.limitations %}<p class="small muted">Keep in mind: {{ cw.limitations|join('; ') }}.</p>{% endif %}
+      <p class="small muted">AI observation from the two photos, not a diagnosis. It does not say whether the wound is healing.</p>
+    </div>
+    {% elif compare and ai_enabled() %}
+    <p class="small muted ai-compare-hint">This review was made before it could be compared with your photo from {{ compare.older.taken_at|datefmt }}. Choose “Re-run” to add the comparison.</p>
+    {% endif %}
+    {% if a.patient_tips %}<ul class="tips">{% for t in a.patient_tips %}<li>{{ t }}</li>{% endfor %}</ul>{% endif %}
+    {% if a.photo_tip %}<p class="photo-tip">{{ icon('camera') }}<span>{{ a.photo_tip }}</span></p>{% endif %}
+    <details class="clinical">
+      <summary>Clinical details</summary>
+      <dl class="kv ai-kv">
+        {% for key, label in [('summary','Assessment'),('wound_bed','Wound bed'),('exudate','Exudate'),('wound_edges','Edges'),('periwound_skin','Periwound skin'),('scaffold_response','Scaffold response')] %}
+          {% if a[key] %}<dt>{{ label }}</dt><dd>{{ a[key] }}</dd>{% endif %}
+        {% endfor %}
+        {% if a.recommendations %}<dt>Recommendations</dt><dd>{{ a.recommendations|join('; ') }}</dd>{% endif %}
+        {% if a.infection_indicators %}<dt>Infection indicators</dt><dd>{{ a.infection_indicators|join('; ') }}</dd>{% endif %}
+      </dl>
+    </details>
+
+  {% endif %}
+</section>

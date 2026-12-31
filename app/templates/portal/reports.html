@@ -1,0 +1,101 @@
+{% extends "portal/base.html" %}
+{% block title %}Medical Reports{% endblock %}
+{% block content %}
+{% from "_ui.html" import icon, empty_state %}
+<header class="p-head">
+  <div><p class="eyebrow">Wound care</p><h1>Medical Reports</h1><p class="muted">PDF wound monitoring reports for your care team, built from your own records</p></div>
+</header>
+
+<section class="card">
+  <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('report') }}</span><div><h2>Reports by wound</h2><p>Each report is a new version. Earlier versions are kept unchanged.</p></div></div></div>
+  {% if not rows %}
+    {{ empty_state('report', 'No reports yet', 'Reports become available after your first wound check-in.', url_for('portal.welcome'), 'Set up your wound') }}
+  {% else %}
+  <div class="rp-list">
+    {% for row in rows %}{% set w = row.wound %}
+    <article class="rp-wound">
+      <div class="rp-wound-head">
+        <span class="t-ic {{ 'mint' if w.status == 'active' else '' }}">{{ icon('bandage') }}</span>
+        <div class="rp-wound-title"><b>{{ w.label }}</b>
+          <small>W-{{ '%04d'|format(w.id) }} · {{ row.photos }} check-in{{ 's' if row.photos != 1 }} · {{ row.valid }} valid measurement{{ 's' if row.valid != 1 }}{% if w.scans %} · latest photo {{ w.scans[-1].taken_at|datefmt }}{% endif %}</small></div>
+        <form method="post" action="{{ url_for('portal.report_generate') }}" class="rp-gen" data-busy>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+          <input type="hidden" name="wound_id" value="{{ w.id }}">
+          {% if ai_ready %}<label class="check small"><input type="checkbox" name="use_ai" value="1"> AI-written summary</label>{% endif %}
+          <button class="btn primary small" {{ 'disabled' if not w.scans }}>{{ icon('refresh' if row.reports else 'report') }}{{ 'Generate new version' if row.reports else 'Generate report' }}</button>
+        </form>
+      </div>
+      {% if not w.scans %}<p class="small muted">Upload a first photo of this wound to create a report. <a href="{{ url_for('portal.upload', wound=w.id) }}">Upload photo</a></p>{% endif %}
+      {% if row.reports %}
+      <div class="table-wrap">
+        <table class="hist-table rp-table">
+          <thead><tr><th>Report ID</th><th>Version</th><th>Generated</th><th>Review</th><th></th></tr></thead>
+          <tbody>
+          {% for r in row.reports %}
+            <tr>
+              <td><b>{{ r.report_no }}</b>{% if loop.first %} <span class="pill good">Latest</span>{% endif %}</td>
+              <td>v{{ r.version }}</td>
+              <td>{{ r.created_at|datefmt('%d %b %Y, %H:%M') }}</td>
+              <td>{% if r.review_status == 'reviewed' %}<span class="pill good">Clinician-reviewed</span>{% else %}<span class="pill neutral-pill">Not reviewed</span>{% endif %}</td>
+              <td class="rp-actions">
+                <a class="btn ghost small" href="{{ url_for('portal.report_view', report_id=r.id) }}">{{ icon('eye') }}Preview</a>
+                <a class="btn ghost small" href="{{ url_for('portal.report_pdf', report_id=r.id, download=1) }}">{{ icon('download') }}PDF</a>
+                <a class="btn ghost small" href="{{ url_for('portal.report_pdf', report_id=r.id) }}" target="_blank" rel="noopener">{{ icon('report') }}Print</a>
+              </td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% elif w.scans %}<p class="small muted">No report generated yet for this wound.</p>{% endif %}
+      {% if w.scans %}<p class="rp-more small"><a href="{{ url_for('main.report', wound_id=w.id) }}" target="_blank" rel="noopener">Quick HTML summary</a> · <a href="{{ url_for('main.export_csv', wound_id=w.id) }}">Download measurements (CSV)</a></p>{% endif %}
+    </article>
+    {% endfor %}
+  </div>
+  {% endif %}
+</section>
+
+{% if patient %}
+<div class="p-grid even">
+  <section class="card" id="history">
+    <div class="card-head"><div class="card-title"><span class="t-ic rose">{{ icon('heart-pulse') }}</span><div><h2>Medical history</h2><p>Included in your reports, marked as patient-entered</p></div></div></div>
+    <form method="post" action="{{ url_for('portal.history_save') }}" class="form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Medical conditions <textarea name="conditions" rows="2" maxlength="2000" placeholder="e.g. Type 2 diabetes, high blood pressure">{{ history.conditions or '' if history }}</textarea></label>
+      <label>Allergies <textarea name="allergies" rows="2" maxlength="2000" placeholder="e.g. Penicillin, latex">{{ history.allergies or '' if history }}</textarea></label>
+      <label>Other relevant history <textarea name="other" rows="2" maxlength="2000">{{ history.other or '' if history }}</textarea></label>
+      <button class="btn primary">{{ icon('save') }}Save history</button>
+      {% if history and history.updated_at %}<p class="small muted">Last updated {{ history.updated_at|datefmt('%d %b %Y, %H:%M') }}</p>{% endif %}
+    </form>
+  </section>
+
+  <section class="card" id="medications">
+    <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('pill') }}</span><div><h2>Medicines</h2><p>Verified prescriptions come only from a clinician account</p></div></div></div>
+    <h3 class="rp-h3">Verified prescriptions</h3>
+    {% if verified %}
+    <ul class="rp-meds">{% for m in verified %}<li><b>{{ m.name }}</b><small>{{ [m.dosage, m.frequency, m.duration]|select|join(' · ') }}{% if m.prescriber %} · {{ m.prescriber }}{% endif %}</small><span class="pill good">Verified</span></li>{% endfor %}</ul>
+    {% else %}<p class="small muted">No verified medication information available.</p>{% endif %}
+    <h3 class="rp-h3">Medicines you take <small>Patient-reported</small></h3>
+    {% if reported %}
+    <ul class="rp-meds">{% for m in reported %}
+      <li><b>{{ m.name }}</b><small>{{ [m.dosage, m.frequency, m.duration]|select|join(' · ') or 'No details' }}{% if m.prescriber %} · prescribed by {{ m.prescriber }}{% endif %}</small>
+        <form method="post" action="{{ url_for('portal.medication_delete', med_id=m.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn ghost small" aria-label="Remove {{ m.name }}">{{ icon('trash') }}</button></form></li>
+    {% endfor %}</ul>
+    {% else %}<p class="small muted">None added.</p>{% endif %}
+    <details class="add-form">
+      <summary class="btn">{{ icon('plus') }}Add a medicine you take</summary>
+      <form method="post" action="{{ url_for('portal.medication_add') }}" class="form" style="margin-top:1rem">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label>Medicine name <input name="name" required maxlength="120"></label>
+        <div class="row"><label>Dosage <input name="dosage" maxlength="80" placeholder="as on the label"></label><label>Frequency <input name="frequency" maxlength="80"></label></div>
+        <div class="row"><label>Duration <input name="duration" maxlength="80"></label><label>Start date <input type="date" name="start_date"></label></div>
+        <label>Prescribing doctor <input name="prescriber" maxlength="120"></label>
+        <label>Instructions <input name="instructions" maxlength="200"></label>
+        <p class="small muted">Saved as patient-reported. WoundScan AI never suggests medicines or doses.</p>
+        <button class="btn primary">Add medicine</button>
+      </form>
+    </details>
+  </section>
+</div>
+{% endif %}
+{% endblock %}

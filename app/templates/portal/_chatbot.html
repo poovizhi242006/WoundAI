@@ -1,0 +1,116 @@
+{# WoundScan AI chat assistant: floating button + full-screen workspace (patients only). Behaviour: static/js/chatbot.js #}
+{% set CI = {
+  'plus': '<path d="M12 5v14M5 12h14"/>',
+  'search': '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  'panel': '<rect x="3" y="4" width="18" height="16" rx="3"/><path d="M9 4v16"/>',
+  'globe': '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+  'text': '<path d="M4 18 8.5 6h1L14 18M5.5 14h6M15 18l2.8-7h.4L21 18M15.8 16h4.4"/>',
+  'window': '<rect x="3" y="5" width="18" height="14" rx="2.5"/><rect x="11" y="10" width="7" height="6" rx="1.2"/>',
+  'page': '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M8 4v16"/>',
+  'full': '<path d="M4 9V5a1 1 0 0 1 1-1h4M20 9V5a1 1 0 0 0-1-1h-4M4 15v4a1 1 0 0 0 1 1h4M20 15v4a1 1 0 0 1-1 1h-4"/>',
+  'reset': '<path d="M4 12a8 8 0 1 0 2.4-5.7L4 8.6"/><path d="M4 4v4.6h4.6"/>',
+  'minus': '<path d="M5 12h14"/>',
+  'x': '<path d="M6 6l12 12M18 6 6 18"/>',
+  'mic': '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/>',
+  'send': '<path d="M5 12h12M12 6l6 6-6 6"/>',
+  'stop': '<rect x="7" y="7" width="10" height="10" rx="2"/>',
+  'shield': '<path d="M12 3 5 6v5c0 4.4 3 8.3 7 9.6 4-1.3 7-5.2 7-9.6V6l-7-3z"/><path d="m9 12 2 2 4-4"/>',
+} %}
+{% macro ci(name) -%}<svg class="wsc-i" viewBox="0 0 24 24" aria-hidden="true" focusable="false">{{ CI[name]|safe }}</svg>{%- endmacro %}
+{% macro mark(size=40, id='a') -%}
+<svg class="wsc-mark" width="{{ size }}" height="{{ size }}" viewBox="0 0 48 48" aria-hidden="true" focusable="false">
+  <defs><linearGradient id="wscg-{{ id }}" x1="6" y1="6" x2="44" y2="42" gradientUnits="userSpaceOnUse">
+    <stop offset="0" stop-color="#E58A52"/><stop offset=".55" stop-color="#FBA17E"/><stop offset="1" stop-color="#FFD0BA"/></linearGradient></defs>
+  <path d="M24 6.5c10.2 0 18.5 7.1 18.5 15.9S34.2 38.3 24 38.3c-2.1 0-4.1-.3-6-.9l-8.3 4 2.3-7.3C8 31.2 5.5 27 5.5 22.4 5.5 13.6 13.8 6.5 24 6.5z" fill="url(#wscg-{{ id }})"/>
+  <path d="M13.2 23h4.6l2.7-5.6 4.5 11.2 2.9-5.6h6.8" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M39.5 4.2l1.1 2.7 2.7 1.1-2.7 1.1-1.1 2.7-1.1-2.7-2.7-1.1 2.7-1.1z" fill="#C96B45"/>
+</svg>
+{%- endmacro %}
+
+<div id="wsChat" data-api="{{ url_for('chat.state')|replace('/state', '') }}" data-ai="{{ '1' if ai_enabled() else '0' }}"
+     data-autoopen="{{ '1' if request.endpoint == 'portal.assistant' else '0' }}">
+
+  <button type="button" class="wsc-fab" id="wscFab" aria-haspopup="dialog" aria-controls="wscPanel" aria-expanded="false"
+          aria-label="Ask WoundScan AI" aria-describedby="wscFabTip">
+    {{ mark(58, 'fab') }}
+    <span class="wsc-fab-tip" id="wscFabTip" role="tooltip">Ask WoundScan AI</span>
+    <span class="wsc-fab-dot" id="wscFabDot" hidden></span>
+  </button>
+
+  <section class="wsc" id="wscPanel" role="dialog" aria-modal="true" aria-labelledby="wscTitle" hidden>
+    <aside class="wsc-side" id="wscSide" aria-label="Conversations">
+      <div class="wsc-side-top">
+        <button type="button" class="wsc-new" id="wscNew">{{ ci('plus') }}<span>New chat</span></button>
+        <button type="button" class="wsc-ib" id="wscSideClose" aria-label="Hide conversation list" title="Hide conversation list">{{ ci('panel') }}</button>
+      </div>
+      <label class="wsc-search">{{ ci('search') }}<span class="sr-only">Search conversations</span>
+        <input type="search" id="wscSearch" placeholder="Search conversations" autocomplete="off" maxlength="80"></label>
+      <div class="wsc-tabs" role="tablist" aria-label="Conversation list">
+        <button type="button" role="tab" aria-selected="true" data-archived="0" id="wscTabChats">Chats</button>
+        <button type="button" role="tab" aria-selected="false" data-archived="1" id="wscTabArch">Archived</button>
+      </div>
+      <nav class="wsc-list" id="wscList" aria-label="Your conversations"></nav>
+      <p class="wsc-side-foot">{{ ci('shield') }}<span>Saved to your account. Only you can see your conversations.</span></p>
+    </aside>
+    <div class="wsc-resizer" id="wscResizer" role="separator" aria-orientation="vertical" aria-controls="wscSide"
+         aria-label="Resize conversation list (arrow keys; double-click to reset)" tabindex="0"></div>
+    <div class="wsc-scrim" id="wscScrim" hidden></div>
+
+    <div class="wsc-main">
+      <header class="wsc-head">
+        <button type="button" class="wsc-ib wsc-side-open" id="wscSideOpen" aria-label="Show conversation list" title="Show conversation list" aria-controls="wscSide">{{ ci('panel') }}</button>
+        <div class="wsc-brand">{{ mark(36, 'head') }}
+          <div><h2 id="wscTitle">WoundScan AI Assistant</h2><p id="wscSub">Answers from your own wound records</p></div>
+        </div>
+        <div class="wsc-tools">
+          <label class="wsc-lang" title="Reply language">{{ ci('globe') }}<span class="sr-only">Reply language</span>
+            <select id="wscLang">
+              <option value="auto">Auto-detect</option>
+              <option value="en" lang="en">English</option>
+              <option value="ta" lang="ta">தமிழ் · Tamil</option>
+              <option value="te" lang="te">తెలుగు · Telugu</option>
+              <option value="kn" lang="kn">ಕನ್ನಡ · Kannada</option>
+              <option value="hi" lang="hi">हिन्दी · Hindi</option>
+            </select></label>
+          <button type="button" class="wsc-ib" id="wscText" aria-pressed="false" aria-label="Larger text" title="Larger text">{{ ci('text') }}</button>
+          <div class="wsc-seg" role="group" aria-label="Workspace size">
+            <button type="button" class="wsc-ib" data-mode="window" aria-pressed="false" aria-label="Window" title="Window (resizable)">{{ ci('window') }}</button>
+            <button type="button" class="wsc-ib" data-mode="page" aria-pressed="true" aria-label="Fill page" title="Fill page">{{ ci('page') }}</button>
+            <button type="button" class="wsc-ib" data-mode="full" aria-pressed="false" aria-label="Full screen" title="Full screen">{{ ci('full') }}</button>
+          </div>
+          <button type="button" class="wsc-ib" id="wscReset" aria-label="Restore default layout" title="Restore default layout">{{ ci('reset') }}</button>
+          <button type="button" class="wsc-ib" id="wscMin" aria-label="Minimize" title="Minimize">{{ ci('minus') }}</button>
+          <button type="button" class="wsc-ib" id="wscClose" aria-label="Close assistant" title="Close (Esc)">{{ ci('x') }}</button>
+        </div>
+      </header>
+
+      <div class="wsc-scroll" id="wscScroll">
+        <div class="wsc-empty" id="wscEmpty">
+          {{ mark(64, 'empty') }}
+          <h3 id="wscHello">Hello! How can I help with your wound care today?</h3>
+          <p id="wscHelloSub">Ask me anything about your wound, in your own words. I'll explain your saved photos, measurements, reports and care records simply.</p>
+          <div class="wsc-suggest" id="wscSuggest"></div>
+        </div>
+        <button type="button" class="wsc-more" id="wscMore" hidden>Load earlier messages</button>
+        <ol class="wsc-msgs" id="wscMsgs" aria-label="Messages"></ol>
+      </div>
+
+      <footer class="wsc-compose">
+        <div class="wsc-rec" id="wscRec" hidden role="status">
+          <span class="wsc-rec-dot" aria-hidden="true"></span><span id="wscRecText">Listening… speak now</span>
+          <button type="button" class="wsc-rec-stop" id="wscRecStop">{{ ci('stop') }}Stop</button>
+        </div>
+        <p class="wsc-note" id="wscNote" role="status" hidden></p>
+        <form class="wsc-box" id="wscForm" autocomplete="off">
+          <label for="wscInput" class="sr-only">Your question</label>
+          <textarea id="wscInput" rows="1" maxlength="4000" placeholder="Ask about your wound, photos or reports…"></textarea>
+          <button type="button" class="wsc-mic" id="wscMic" aria-pressed="false" aria-label="Speak your question" title="Speak your question">{{ ci('mic') }}</button>
+          <button type="submit" class="wsc-send" id="wscSend" aria-label="Send" title="Send (Enter)">{{ ci('send') }}</button>
+        </form>
+        <p class="wsc-disc" id="wscDisc">AI answers come from your saved records and can be incomplete or wrong. They do not replace your doctor or nurse. In an emergency, call your local emergency number.</p>
+      </footer>
+    </div>
+    <div class="wsc-grip" id="wscGrip" aria-hidden="true"></div>
+  </section>
+</div>
+<script src="{{ url_for('static', filename='js/chatbot.js') }}"></script>

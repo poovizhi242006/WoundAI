@@ -1,0 +1,28 @@
+{% extends "portal/base.html" %}
+{% block title %}AI Wound Assistant{% endblock %}
+{% block content %}
+{% from "_ui.html" import icon, empty_state %}
+<header class="p-head">
+  <div><p class="eyebrow">AI assistance</p><h1>AI Wound Assistant</h1><p class="muted">Ask questions about your wound records in English, Tamil, Telugu or Kannada, by typing or speaking. AI guidance for each check-in photo is shown below.</p></div>
+  <button type="button" class="btn primary" data-open-chat>{{ icon('sparkles') }}Open the chat assistant</button>
+</header>
+
+<section class="card">
+  <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('sparkles') }}</span><div><h2>Recent check-ins</h2><p>Newest first</p></div></div></div>
+  {% if not recent %}
+    {{ empty_state('sparkles', 'No check-ins yet', 'Upload a wound photo to get an AI-assisted review.', url_for('portal.upload') if patient and patient.wounds else url_for('portal.welcome'), 'Upload photo') }}
+  {% else %}
+  <ul class="wound-cards">
+    {% for s, w in recent %}
+    <li><a class="wound-card" href="{{ url_for('portal.scan', scan_id=s.id) }}">
+      <span class="t-ic {{ 'mint' if s.ai_analysis else '' }}">{{ icon('sparkles' if s.ai_analysis else 'camera') }}</span>
+      <div><b>{{ w.label }}</b><small>{{ s.taken_at|datefmt }}{% if s.has_measurement %} · {{ s.area_cm2|num(2) }} cm²{% endif %}</small></div>
+      <span class="pill {{ 'good' if s.ai_analysis else 'neutral-pill' }}">{{ 'AI review ready' if s.ai_analysis else 'No AI review yet' }}</span>
+      {{ icon('chevron-right') }}
+    </a></li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  <p class="muted small-note" style="margin-top:1rem">{{ icon('info') }}AI guidance supports, but does not replace, advice from your doctor or nurse.</p>
+</section>
+{% endblock %}

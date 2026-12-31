@@ -1,0 +1,583 @@
+{% extends "portal/base.html" %}
+{% block title %}Treatment Tracker{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/treatments.css') }}">{% endblock %}
+{% block content %}
+{% from "_ui.html" import icon, empty_state %}
+{% set W = {'wound': wound.id} if wound else {} %}
+{% set here = request.full_path.rstrip('?') %}
+{% set TPILL = {'active': 'good', 'completed': 'neutral', 'scheduled': 'ai', 'archived': 'neutral'} %}
+{% set MPILL = {'active': 'good', 'open': 'good', 'scheduled': 'ai', 'ended': 'neutral', 'unknown': 'warning', 'archived': 'neutral'} %}
+{% set PPILL = {'on-time': 'good', 'late': 'warning', 'missed': 'critical', 'no-record': 'warning', 'upcoming': 'ai', 'due-today': 'ai'} %}
+
+<div class="tt">
+<header class="p-head">
+  <div><p class="eyebrow">Wound care</p><h1>Treatment Tracker</h1>
+    <p class="muted">Treatments, medicines and dressing changes you record, and how they line up with your wound photos.</p></div>
+  {% if patient and patient.wounds %}
+  <div class="p-head-actions">
+    {% if patient.wounds|length > 1 %}
+    <form method="get" class="wound-switch">
+      <input type="hidden" name="tab" value="{{ tab }}">
+      <label class="sr-only" for="ttWound">Wound</label>
+      <select id="ttWound" name="wound" onchange="this.form.submit()">
+        <option value="all">All wounds</option>
+        {% for w in patient.wounds %}<option value="{{ w.id }}" {{ 'selected' if wound and w.id == wound.id }}>{{ w.label }}{{ ' (healed)' if w.status == 'healed' }}</option>{% endfor %}
+      </select>
+    </form>
+    {% endif %}
+  </div>
+  {% endif %}
+</header>
+
+{% if not patient or not patient.wounds %}
+<section class="card">
+  {{ empty_state('bandage', 'No wounds yet', 'Set up your first wound before recording treatments, medicines or dressings.', url_for('portal.welcome'), 'Set up your wound') }}
+</section>
+{% else %}
+
+<nav class="tt-tabs" aria-label="Treatment Tracker sections">
+  {% for key, label, ic in [('overview','Overview','dashboard'), ('treatments','Treatments','heart-pulse'), ('medications','Medications','pill'),
+                            ('dressings','Dressing history','bandage'), ('timeline','Timeline','history'), ('correlation','Treatment & healing','chart'),
+                            ('summary','History summary','report')] %}
+  <a href="{{ url_for('portal.treatments', tab=key, **W) }}" class="tt-tab{{ ' active' if tab == key }}" {{ 'aria-current=page' if tab == key }}>{{ icon(ic) }}<span>{{ label }}</span></a>
+  {% endfor %}
+</nav>
+
+<p class="tt-scope">{{ icon('info') }}<span>
+  {% if wound %}Showing <b>{{ wound.label }}</b>{% if tab in ('medications', 'overview', 'timeline', 'summary') %}. Medicines not linked to any wound are included and labelled{% endif %}.
+  {% else %}Showing <b>all your wounds</b>. Every record is labelled with its wound.{% endif %}
+  WoundScan AI never recommends treatments, medicines or dressings: everything here is what you recorded.</span></p>
+
+{# ================================================================= OVERVIEW #}
+{% if tab == 'overview' %}
+<div class="kpis tt-kpis">
+  {% for ic, cls, label, num, sub, href in [
+      ('heart-pulse', 'violet', 'Treatment records', ov.n_treatments, (ov.n_scheduled ~ ' scheduled') if ov.n_scheduled else 'Not archived', url_for('portal.treatments', tab='treatments', **W)),
+      ('activity', 'mint', 'Active treatments', ov.n_active, 'Started, not marked completed', url_for('portal.treatments', tab='treatments', status='active', **W)),
+      ('pill', 'amber', 'Medication records', ov.n_meds, (ov.n_meds_active ~ ' within saved dates') if ov.n_meds else 'None recorded', url_for('portal.treatments', tab='medications', **W)),
+      ('bandage', 'rose', 'Dressing changes', ov.n_dressings, ('Last ' ~ ov.last_dressing.applied_on|datefmt) if ov.last_dressing else 'None recorded', url_for('portal.treatments', tab='dressings', **W)),
+      ('calendar', 'violet', 'Upcoming reviews', ov.n_reviews, ('Next ' ~ ov.next_review|datefmt) if ov.next_review else 'No review date saved', url_for('portal.treatments', tab='timeline', kind='review', **W))] %}
+  <a class="kpi" href="{{ href }}">
+    <div class="kpi-top"><span class="kpi-ic {{ cls }}">{{ icon(ic) }}</span></div>
+    <div><span class="kpi-label">{{ label }}</span><span class="kpi-num">{{ num }}</span><span class="kpi-sub">{{ sub }}</span></div>
+  </a>
+  {% endfor %}
+</div>
+
+<div class="tt-grid">
+  <section class="card">
+    <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('heart-pulse') }}</span><div><h2>Recent treatments</h2><p>Newest start date first</p></div></div>
+      <a class="btn small ghost" href="{{ url_for('portal.treatments', tab='treatments', **W) }}">View all</a></div>
+    {% if ov.recent_treatments %}
+    <ul class="tt-mini">
+      {% for t in ov.recent_treatments %}{% set st = t.status(today) %}
+      <li><div><b>{{ t.name }}</b><small>{{ t.category_label }} · {{ t.wound.label }} · from {{ t.start_date|datefmt }}</small></div>
+        <span class="pill {{ TPILL[st[0]] }}">{{ st[1] }}</span></li>
+      {% endfor %}
+    </ul>
+    {% else %}{{ empty_state('heart-pulse', 'No treatments recorded', 'Add a treatment your care team gave or recommended, such as wound cleaning or a topical treatment.', '', '', True) }}
+      <button type="button" class="btn small primary tt-center" data-edit="dlgTreatment" data-title="Add a treatment" data-action="{{ url_for('care.treatment_add') }}">{{ icon('plus') }}Add treatment</button>{% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-head"><div class="card-title"><span class="t-ic amber">{{ icon('calendar') }}</span><div><h2>Coming up</h2><p>From dates you saved · next 60 days</p></div></div>
+      <a class="btn small ghost" href="{{ url_for('portal.reminders') }}">Care Reminders</a></div>
+    {% if ov.upcoming %}
+    <ul class="tt-mini">
+      {% for u in ov.upcoming %}
+      <li><div><b>{{ u.title }}</b><small>{{ u.date|datefmt }}{{ ' · ' ~ u.wound if u.wound }}{{ ' · in Care Reminders' if u.reminder }}</small></div>
+        {% if u.overdue %}<span class="pill warning">Date passed</span>
+        {% elif not u.reminder %}
+        <form method="post" action="{{ url_for('care.reminder_add') }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ here }}">
+          <input type="hidden" name="source_kind" value="{{ u.source[0] }}"><input type="hidden" name="source_id" value="{{ u.source[1] }}">
+          <input type="hidden" name="due_on" value="{{ u.date.isoformat() }}"><input type="hidden" name="title" value="{{ u.title }}">
+          <button class="btn small ghost" title="Add to Care Reminders">{{ icon('alarm') }}Remind me</button>
+        </form>{% else %}<span class="pill ai">{{ icon('alarm') }}Reminder set</span>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% else %}{{ empty_state('calendar', 'Nothing scheduled', 'Review dates, next dressing dates and medicine end dates you save will appear here.', '', '', True) }}{% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-head"><div class="card-title"><span class="t-ic mint">{{ icon('pill') }}</span><div><h2>Current medicines</h2><p>Within the dates you saved, or started with no end date</p></div></div>
+      <a class="btn small ghost" href="{{ url_for('portal.treatments', tab='medications', **W) }}">View all</a></div>
+    {% if ov.current_meds %}
+    <ul class="tt-mini">
+      {% for m in ov.current_meds %}{% set st = m.status(today) %}
+      <li><div><b>{{ m.name }}</b><small>{{ [m.dosage, m.frequency, m.route]|select|join(' · ') or 'Dose not recorded' }} · {{ m.wound.label if m.wound else 'Not linked to a wound' }}</small></div>
+        <span class="pill {{ MPILL[st[0]] }}">{{ st[1] }}</span></li>
+      {% endfor %}
+    </ul>
+    {% else %}{{ empty_state('pill', 'No current medicines', 'Medicines appear here only when their saved dates show they are current.', '', '', True) }}{% endif %}
+  </section>
+
+  <section class="card">
+    <div class="card-head"><div class="card-title"><span class="t-ic rose">{{ icon('bandage') }}</span><div><h2>Recent dressing changes</h2><p>Newest first</p></div></div>
+      <a class="btn small ghost" href="{{ url_for('portal.treatments', tab='dressings', **W) }}">View all</a></div>
+    {% if ov.recent_dressings %}
+    <ul class="tt-mini">
+      {% for t in ov.recent_dressings %}
+      <li><div><b>{{ t.event_label }}</b><small>{{ t.applied_on|datefmt }} · {{ t.wound.label }}{{ ' · ' ~ (t.dressing_type or t.product) if (t.dressing_type or t.product) }}</small></div>
+        {% if t.next_due %}<span class="pill neutral">Next {{ t.next_due|datefmt }}</span>{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% else %}{{ empty_state('bandage', 'No dressing changes recorded', 'Record each dressing change to see it on your timeline and healing chart.', '', '', True) }}
+      <button type="button" class="btn small primary tt-center" data-edit="dlgDressing" data-title="Record a dressing change" data-action="{{ url_for('care.dressing_add') }}">{{ icon('plus') }}Record dressing</button>{% endif %}
+  </section>
+</div>
+
+<section class="card tt-quick">
+  <div class="card-title"><span class="t-ic">{{ icon('sparkles') }}</span><div><h2>Quick actions</h2></div></div>
+  <div class="tt-quick-row">
+    <button type="button" class="btn" data-edit="dlgTreatment" data-title="Add a treatment" data-action="{{ url_for('care.treatment_add') }}">{{ icon('heart-pulse') }}Add treatment</button>
+    <button type="button" class="btn" data-edit="dlgMed" data-title="Add a medication record" data-action="{{ url_for('care.med_add') }}">{{ icon('pill') }}Add medication</button>
+    <button type="button" class="btn" data-edit="dlgDressing" data-title="Record a dressing change" data-action="{{ url_for('care.dressing_add') }}">{{ icon('bandage') }}Record dressing</button>
+    <a class="btn" href="{{ url_for('portal.treatments', tab='correlation', **W) }}">{{ icon('chart') }}Treatment & healing</a>
+    <a class="btn" href="{{ url_for('portal.upload', **W) }}">{{ icon('camera') }}Upload a photo</a>
+  </div>
+</section>
+
+{# ================================================================= TREATMENTS #}
+{% elif tab == 'treatments' %}
+<form method="get" class="card tt-filters" role="search">
+  <input type="hidden" name="tab" value="treatments">{% if wound %}<input type="hidden" name="wound" value="{{ wound.id }}">{% endif %}
+  <label>Search<input type="search" name="q" value="{{ q }}" placeholder="Name, description or clinician"></label>
+  <label>Status<select name="status">
+    {% for v, l in [('', 'All (not archived)'), ('active', 'Active'), ('scheduled', 'Scheduled'), ('completed', 'Completed (previous)'), ('archived', 'Archived')] %}
+    <option value="{{ v }}" {{ 'selected' if status == v }}>{{ l }}</option>{% endfor %}</select></label>
+  <label>From<input type="date" name="from" value="{{ f_start.isoformat() if f_start }}"></label>
+  <label>To<input type="date" name="to" value="{{ f_end.isoformat() if f_end }}"></label>
+  <div class="tt-filter-btns"><button class="btn small primary">{{ icon('search') }}Apply</button>
+    <a class="btn small ghost" href="{{ url_for('portal.treatments', tab='treatments', **W) }}">Clear</a></div>
+</form>
+
+<section class="card">
+  <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('heart-pulse') }}</span><div><h2>Treatments</h2><p>{{ rows|length }} record{{ 's' if rows|length != 1 }} · newest start date first</p></div></div>
+    <button type="button" class="btn small primary" data-edit="dlgTreatment" data-title="Add a treatment" data-action="{{ url_for('care.treatment_add') }}">{{ icon('plus') }}Add treatment</button></div>
+  {% if rows %}
+  <div class="tt-list">
+    {% for t in rows %}{% set st = t.status(today) %}
+    <article class="tt-rec" id="tr-{{ t.id }}">
+      <header><div><h3>{{ t.name }}</h3><p>{{ t.category_label }} · {{ t.wound.label }}</p></div><span class="pill {{ TPILL[st[0]] }}">{{ st[1] }}</span></header>
+      <dl class="tt-facts">
+        <div><dt>Start</dt><dd>{{ t.start_date|datefmt }}</dd></div>
+        <div><dt>{{ 'Completed' if t.completed_on else 'Expected end' }}</dt><dd>{{ (t.completed_on or t.expected_end)|datefmt if (t.completed_on or t.expected_end) else 'Not saved' }}</dd></div>
+        <div><dt>Clinician</dt><dd>{{ t.clinician or 'Not saved' }}</dd></div>
+        <div><dt>Review date</dt><dd>{{ t.review_date|datefmt if t.review_date else 'Not saved' }}</dd></div>
+        <div><dt>How often</dt><dd>{{ t.frequency or 'Not saved' }}</dd></div>
+      </dl>
+      {% if t.description %}<p class="tt-text"><b>Description:</b> {{ t.description }}</p>{% endif %}
+      {% if t.instructions %}<p class="tt-text"><b>Care instructions:</b> {{ t.instructions }}</p>{% endif %}
+      {% if t.notes %}<p class="tt-text"><b>Notes:</b> {{ t.notes }}</p>{% endif %}
+      <footer><small class="muted">Patient-entered · added {{ t.created_at|datefmt }}{{ ' · updated ' ~ t.updated_at|datefmt if t.updated_at and t.created_at and t.updated_at.date() != t.created_at.date() }}</small>
+        <div class="tt-actions">
+          {% if not t.archived %}
+          <button type="button" class="btn small ghost" data-edit="dlgTreatment" data-title="Edit treatment" data-action="{{ url_for('care.treatment_edit', tid=t.id) }}"
+            data-rec='{{ {"name": t.name, "category": t.category, "wound_id": t.wound_id, "description": t.description, "start_date": t.start_date.isoformat(), "expected_end": t.expected_end.isoformat() if t.expected_end else none, "completed_on": t.completed_on.isoformat() if t.completed_on else none, "clinician": t.clinician, "review_date": t.review_date.isoformat() if t.review_date else none, "notes": t.notes, "frequency": t.frequency, "instructions": t.instructions}|tojson }}'>{{ icon('note') }}Edit</button>
+          {% if st[0] == 'active' %}<button type="button" class="btn small ghost" data-edit="dlgComplete" data-title="Mark “{{ t.name }}” as completed" data-action="{{ url_for('care.treatment_complete', tid=t.id) }}"
+            data-rec='{{ {"completed_on": today.isoformat(), "min": t.start_date.isoformat()}|tojson }}'>{{ icon('check-circle') }}Mark completed</button>{% endif %}
+          {% if t.review_date and t.review_date >= today and not t.completed_on %}
+          <form method="post" action="{{ url_for('care.reminder_add') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ here }}">
+            <input type="hidden" name="source_kind" value="treatment"><input type="hidden" name="source_id" value="{{ t.id }}">
+            <button class="btn small ghost">{{ icon('alarm') }}Remind me of review</button></form>{% endif %}
+          {% if not t.completed_on %}<button type="button" class="btn small ghost" data-edit="dlgReminder" data-title="Treatment reminder: {{ t.name }}" data-action="{{ url_for('care.reminder_add') }}"
+            data-rec='{{ {"source_kind": "treatment", "source_id": t.id, "title": t.name ~ ((" · " ~ t.frequency) if t.frequency else ""), "due_on": today.isoformat(), "plain": 1}|tojson }}'>{{ icon('alarm') }}Reminder</button>{% endif %}
+          {% endif %}
+          <form method="post" action="{{ url_for('care.treatment_archive', tid=t.id) }}" {{ ('data-confirm="Archive “' ~ t.name ~ '”? It is kept and can be restored from the Archived filter."')|safe if not t.archived }}>
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ here }}">
+            {% if t.archived %}<input type="hidden" name="restore" value="1"><button class="btn small ghost">{{ icon('refresh') }}Restore</button>
+            {% else %}<button class="btn small ghost">{{ icon('archive') }}Archive</button>{% endif %}</form>
+        </div></footer>
+    </article>
+    {% endfor %}
+  </div>
+  {% elif q or status or f_start or f_end %}{{ empty_state('search', 'No treatments match these filters', 'Try clearing the search or the date range.', url_for('portal.treatments', tab='treatments', **W), 'Clear filters') }}
+  {% else %}{{ empty_state('heart-pulse', 'No treatments recorded yet', 'Add treatments your care team gave or recommended. WoundScan AI never chooses a treatment for you.', '', '') }}{% endif %}
+</section>
+
+{# ================================================================= MEDICATIONS #}
+{% elif tab == 'medications' %}
+<form method="get" class="card tt-filters" role="search">
+  <input type="hidden" name="tab" value="medications">{% if wound %}<input type="hidden" name="wound" value="{{ wound.id }}">{% endif %}
+  <label>Search<input type="search" name="q" value="{{ q }}" placeholder="Medicine, prescriber or instructions"></label>
+  <label>Status<select name="status">
+    {% for v, l in [('', 'All (not archived)'), ('current', 'Current (by saved dates)'), ('scheduled', 'Starts later'), ('ended', 'Ended (previous)'), ('unknown', 'Dates not recorded'), ('archived', 'Archived')] %}
+    <option value="{{ v }}" {{ 'selected' if status == v }}>{{ l }}</option>{% endfor %}</select></label>
+  <label>From<input type="date" name="from" value="{{ f_start.isoformat() if f_start }}"></label>
+  <label>To<input type="date" name="to" value="{{ f_end.isoformat() if f_end }}"></label>
+  <div class="tt-filter-btns"><button class="btn small primary">{{ icon('search') }}Apply</button>
+    <a class="btn small ghost" href="{{ url_for('portal.treatments', tab='medications', **W) }}">Clear</a></div>
+</form>
+<p class="tt-note">{{ icon('shield') }}Enter medicines exactly as written on your prescription. WoundScan AI does not suggest, change or check doses. A medicine is shown as current only when its saved start and end dates say so.</p>
+
+{% set current = rows|selectattr('archived', 'false')|list %}
+{% for title, sub, group in [('Current and upcoming', 'Within saved dates, started with no end date, starting later, or dates not recorded', current|rejectattr('is_past')|list),
+                             ('Previous medicines', 'End date has passed, or stopped early', current|selectattr('is_past')|list),
+                             ('Archived', 'Hidden from your summaries and reports; can be restored', rows|selectattr('archived')|list)] %}
+{% if group or loop.first %}
+<section class="card">
+  <div class="card-head"><div class="card-title"><span class="t-ic {{ 'mint' if loop.first else '' }}">{{ icon('pill' if not loop.last else 'archive') }}</span><div><h2>{{ title }}</h2><p>{{ sub }}</p></div></div>
+    {% if loop.first %}<button type="button" class="btn small primary" data-edit="dlgMed" data-title="Add a medication record" data-action="{{ url_for('care.med_add') }}">{{ icon('plus') }}Add medication</button>{% endif %}</div>
+  {% if group %}
+  <div class="tt-list">
+    {% for m in group %}{% set st = m.status(today) %}
+    <article class="tt-rec" id="med-{{ m.id }}">
+      <header><div><h3>{{ m.name }}</h3><p>{{ m.wound.label if m.wound else 'Not linked to a wound' }}</p></div>
+        <div class="tt-pills"><span class="pill {{ 'good' if m.verified else 'neutral' }}">{{ icon('shield' if m.verified else 'user') }}{{ 'Clinician-verified' if m.verified else 'Patient-entered' }}</span><span class="pill {{ MPILL[st[0]] }}">{{ st[1] }}</span></div></header>
+      <dl class="tt-facts">
+        <div><dt>Dosage</dt><dd>{{ m.dosage or 'Not recorded' }}</dd></div>
+        <div><dt>Frequency</dt><dd>{{ m.frequency or 'Not recorded' }}</dd></div>
+        <div><dt>Route</dt><dd>{{ m.route or 'Not recorded' }}</dd></div>
+        <div><dt>Start</dt><dd>{{ m.start_date|datefmt if m.start_date else 'Not recorded' }}</dd></div>
+        <div><dt>End</dt><dd>{{ m.end_date|datefmt if m.end_date else ('Duration: ' ~ m.duration if m.duration else 'Not recorded') }}</dd></div>
+        <div><dt>Prescribed by</dt><dd>{{ m.prescriber or 'Not recorded' }}</dd></div>
+        <div><dt>Type</dt><dd>{{ m.category_label or 'Not recorded' }}</dd></div>
+        <div><dt>How you're taking it</dt><dd>{{ m.adherence_label or 'Not recorded' }}</dd></div>
+        {% if m.stop_reason and m.end_date %}<div><dt>Ended</dt><dd>{{ stop_reasons[m.stop_reason] }}</dd></div>{% endif %}
+      </dl>
+      {% if m.instructions %}<p class="tt-text"><b>Instructions:</b> {{ m.instructions }}</p>{% endif %}
+      {% if m.notes %}<p class="tt-text"><b>Notes:</b> {{ m.notes }}</p>{% endif %}
+      <footer><small class="muted">Added {{ m.created_at|datefmt }}</small>
+        <div class="tt-actions">
+        {% if m.verified %}<small class="muted">Recorded by your clinician · read-only</small>
+        {% else %}
+          {% if not m.archived %}
+          <button type="button" class="btn small ghost" data-edit="dlgMed" data-title="Edit medication record" data-action="{{ url_for('care.med_edit', mid=m.id) }}"
+            data-rec='{{ {"name": m.name, "dosage": m.dosage, "frequency": m.frequency, "route": m.route, "start_date": m.start_date.isoformat() if m.start_date else none, "end_date": m.end_date.isoformat() if m.end_date else none, "prescriber": m.prescriber, "instructions": m.instructions, "notes": m.notes, "wound_id": m.wound_id, "category": m.category, "adherence": m.adherence}|tojson }}'>{{ icon('note') }}Edit</button>
+          {% if st[0] in ('active', 'open', 'unknown') %}<button type="button" class="btn small ghost" data-edit="dlgStop" data-title="Save an end date for {{ m.name }}" data-action="{{ url_for('care.med_stop', mid=m.id) }}"
+            data-rec='{{ {"end_date": today.isoformat(), "min": m.start_date.isoformat() if m.start_date else none}|tojson }}'>{{ icon('calendar') }}Save end date</button>{% endif %}
+          <button type="button" class="btn small ghost" data-edit="dlgReminder" data-title="Medicine reminder: {{ m.name }}" data-action="{{ url_for('care.reminder_add') }}"
+            data-rec='{{ {"source_kind": "medication", "source_id": m.id, "title": m.name ~ ((" · " ~ m.dosage) if m.dosage else ""), "due_on": today.isoformat()}|tojson }}'>{{ icon('alarm') }}Reminder</button>
+          {% endif %}
+          <form method="post" action="{{ url_for('care.med_archive', mid=m.id) }}" {{ ('data-confirm="Archive ' ~ m.name ~ '? It is kept and can be restored."')|safe if not m.archived }}>
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ here }}">
+            {% if m.archived %}<input type="hidden" name="restore" value="1"><button class="btn small ghost">{{ icon('refresh') }}Restore</button>
+            {% else %}<button class="btn small ghost">{{ icon('archive') }}Archive</button>{% endif %}</form>
+        {% endif %}
+        </div></footer>
+    </article>
+    {% endfor %}
+  </div>
+  {% elif q or status or f_start or f_end %}{{ empty_state('search', 'No medicines match these filters', '', url_for('portal.treatments', tab='medications', **W), 'Clear filters') }}
+  {% else %}{{ empty_state('pill', 'No medication records', 'Add medicines from your prescription so they appear in your timeline, reminders and medical reports.') }}{% endif %}
+</section>
+{% endif %}
+{% endfor %}
+
+{# Demo prescription: synthetic sample, kept apart from the real records above; only in Demo Mode #}
+{% if demo_mode %}
+<section class="card tt-demo" id="demo-rx" aria-labelledby="demoRxT">
+  <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('note') }}</span><div><h2 id="demoRxT">Demo prescription</h2><p>Sample data to see how a prescription appears in the chatbot and reports</p></div></div>
+    {% if not demos or (wound and not (demos|selectattr('0.wound_id', 'equalto', wound.id)|list)) %}
+    <form method="post" action="{{ url_for('care.demo_add') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% if wound %}<input type="hidden" name="wound_id" value="{{ wound.id }}">{% endif %}
+      <input type="hidden" name="next" value="{{ here }}">
+      <button class="btn small">{{ icon('plus') }}Add demo prescription</button></form>{% endif %}</div>
+  <p class="tt-demo-label" role="note"><b>{{ demo_label }}</b></p>
+  <p class="tt-small">{{ demo_purpose }} {{ demo_note }}</p>
+  {% for d, dj in demos %}
+  <article class="tt-rec" id="demo-{{ d.id }}">
+    <header><div><h3>Demo prescription · {{ dj.wound }}</h3><p>Added {{ d.created_at|datefmt }} · Prescriber: {{ dj.prescriber }}</p></div>
+      <div class="tt-pills"><span class="pill warning">{{ icon('note') }}Demo only</span></div></header>
+    <div class="tt-table-wrap"><table class="tt-demo-table">
+      <thead><tr><th scope="col">Item (fictional)</th><th scope="col">Type</th><th scope="col">Dose</th><th scope="col">How often</th><th scope="col">Duration</th><th scope="col">Instructions</th></tr></thead>
+      <tbody>{% for i in dj['items'] %}<tr><td><b>{{ i['item'] }}</b></td><td>{{ i['type'] }}</td><td>{{ i['dose'] }}</td><td>{{ i['how_often'] }}</td><td>{{ i['duration'] }}</td><td>{{ i['instructions'] }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+    <footer><small class="muted">{{ demo_label }}</small>
+      <div class="tt-actions"><form method="post" action="{{ url_for('care.demo_remove', did=d.id) }}" data-confirm="Remove this demo prescription? Your real medication records are not affected.">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ here }}">
+        <button class="btn small ghost">{{ icon('archive') }}Remove demo</button></form></div></footer>
+  </article>
+  {% else %}
+  <p class="muted tt-small">No demo prescription has been added. Adding one does not change your real medication records.</p>
+  {% endfor %}
+</section>
+{% endif %}
+
+{# ================================================================= DRESSINGS #}
+{% elif tab == 'dressings' %}
+{% for w in ([wound] if wound else patient.wounds) %}{% set c = consistency[w.id] %}
+<section class="card tt-consist">
+  <div class="card-head"><div class="card-title"><span class="t-ic rose">{{ icon('target') }}</span><div><h2>Dressing consistency{{ ' · ' ~ w.label if not wound }}</h2>
+    <p>Compares the next dressing dates you saved with the dressings you recorded</p></div></div></div>
+  {% if not c.recorded %}
+    {{ empty_state('bandage', 'No dressing records for this wound', 'Record dressing changes and, if you know it, the next planned date.', '', '', True) }}
+  {% else %}
+  <div class="tt-stats">
+    <div><b>{{ c.recorded|length }}</b><span>dressing record{{ 's' if c.recorded|length != 1 }}</span></div>
+    <div><b>{{ '%g'|format(c.interval_median) ~ ' d' if c.interval_median is not none else '—' }}</b><span>{{ 'typical gap between records (median)' if c.interval_median is not none else 'needs two records on different days' }}</span></div>
+    <div><b>{{ (c.interval_min ~ '–' ~ c.interval_max ~ ' d') if c.interval_min is not none else '—' }}</b><span>shortest – longest gap</span></div>
+    <div><b>{{ c.counts['on-time'] }}</b><span>planned dates met</span></div>
+    <div><b>{{ c.counts['no-record'] + c.counts['late'] }}</b><span>planned dates with no record or a later record</span></div>
+    <div><b>{{ c.counts['missed'] }}</b><span>missed (you confirmed)</span></div>
+  </div>
+  {% if c.plans %}
+  <ul class="tt-plans">
+    {% for p in c.plans|reverse %}
+    <li><span class="pill {{ PPILL[p.state] }}">{{ plan_labels[p.state] }}</span>
+      <span>Planned {{ p.planned|datefmt }}{% if p.recorded %} · next record {{ p.recorded|datefmt }}{% if p.days_late %} ({{ p.days_late }} day{{ 's' if p.days_late != 1 }} after){% endif %}{% endif %}</span>
+      {% if p.state in ('no-record', 'missed') %}
+      <form method="post" action="{{ url_for('care.dressing_missed', did=p.from_id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ here }}">
+        {% if p.state == 'missed' %}<input type="hidden" name="undo" value="1"><button class="btn small ghost">Undo missed</button>
+        {% else %}<button class="btn small ghost" title="Only if the change really did not happen">I missed this change</button>{% endif %}</form>
+      <button type="button" class="btn small ghost" data-edit="dlgDressing" data-title="Record a dressing change" data-action="{{ url_for('care.dressing_add') }}" data-rec='{{ {"wound_id": w.id, "applied_on": p.planned.isoformat()}|tojson }}'>{{ icon('plus') }}It was done · record it</button>
+      {% endif %}</li>
+    {% endfor %}
+  </ul>
+  <p class="tt-note">{{ icon('info') }}A passed date with no record is <b>not</b> treated as a missed dressing. It may simply not have been recorded. It is counted as missed only if you confirm it.</p>
+  {% else %}<p class="muted tt-small">No next dressing dates were saved, so there is nothing to compare. Add a “next dressing date” when you record a change.</p>{% endif %}
+  {% endif %}
+</section>
+{% endfor %}
+
+<form method="get" class="card tt-filters" role="search">
+  <input type="hidden" name="tab" value="dressings">{% if wound %}<input type="hidden" name="wound" value="{{ wound.id }}">{% endif %}
+  <label>Search<input type="search" name="q" value="{{ q }}" placeholder="Type, notes or who changed it"></label>
+  <label>Show<select name="status"><option value="">Saved records</option><option value="archived" {{ 'selected' if status == 'archived' }}>Archived</option></select></label>
+  <label>From<input type="date" name="from" value="{{ f_start.isoformat() if f_start }}"></label>
+  <label>To<input type="date" name="to" value="{{ f_end.isoformat() if f_end }}"></label>
+  <div class="tt-filter-btns"><button class="btn small primary">{{ icon('search') }}Apply</button>
+    <a class="btn small ghost" href="{{ url_for('portal.treatments', tab='dressings', **W) }}">Clear</a></div>
+</form>
+
+<section class="card">
+  <div class="card-head"><div class="card-title"><span class="t-ic rose">{{ icon('bandage') }}</span><div><h2>Dressing history</h2><p>{{ rows|length }} record{{ 's' if rows|length != 1 }} · newest first</p></div></div>
+    <button type="button" class="btn small primary" data-edit="dlgDressing" data-title="Record a dressing change" data-action="{{ url_for('care.dressing_add') }}">{{ icon('plus') }}Record dressing</button></div>
+  {% if rows %}
+  <ol class="tt-dress">
+    {% for t in rows %}
+    <li class="tt-rec" id="dr-{{ t.id }}">
+      <header><div><h3>{{ t.event_label }} · {{ t.applied_on|datefmt }}</h3><p>{{ t.wound.label }}{{ ' · ' ~ (t.dressing_type or t.product) if (t.dressing_type or t.product) }}</p></div>
+        {% if t.archived %}<span class="pill neutral">Archived</span>{% elif t.next_due %}<span class="pill neutral">Next planned {{ t.next_due|datefmt }}</span>{% endif %}</header>
+      {% set facts = [('Changed by', t.performed_by), ('Exudate', t.exudate|capitalize if t.exudate), ('Pain', (t.pain_score ~ '/10') if t.pain_score is not none), ('Lot', t.lot_number)]|selectattr(1)|list %}
+      {% if facts %}<dl class="tt-facts">{% for k, v in facts %}<div><dt>{{ k }}</dt><dd>{{ v }}</dd></div>{% endfor %}</dl>{% endif %}
+      {% if t.observations %}<p class="tt-text"><b>Observations:</b> {{ t.observations }}</p>{% endif %}
+      {% if t.notes %}<p class="tt-text"><b>Notes:</b> {{ t.notes }}</p>{% endif %}
+      <footer><small class="muted">Patient-entered</small><div class="tt-actions">
+        {% if not t.archived %}
+        <button type="button" class="btn small ghost" data-edit="dlgDressing" data-title="Edit dressing record" data-action="{{ url_for('care.dressing_edit', did=t.id) }}"
+          data-rec='{{ {"wound_id": t.wound_id, "applied_on": t.applied_on.isoformat(), "event": t.event, "dressing_type": t.dressing_type or t.product, "performed_by": t.performed_by, "observations": t.observations, "notes": t.notes, "next_due": t.next_due.isoformat() if t.next_due else none}|tojson }}'>{{ icon('note') }}Edit</button>
+        {% if t.next_due and t.next_due >= today %}
+        <form method="post" action="{{ url_for('care.reminder_add') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ here }}">
+          <input type="hidden" name="source_kind" value="dressing"><input type="hidden" name="source_id" value="{{ t.id }}">
+          <button class="btn small ghost">{{ icon('alarm') }}Remind me</button></form>{% endif %}
+        {% endif %}
+        <form method="post" action="{{ url_for('care.dressing_archive', did=t.id) }}" {{ 'data-confirm="Archive this dressing record? It is kept and can be restored."'|safe if not t.archived }}>
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ here }}">
+          {% if t.archived %}<input type="hidden" name="restore" value="1"><button class="btn small ghost">{{ icon('refresh') }}Restore</button>
+          {% else %}<button class="btn small ghost">{{ icon('archive') }}Archive</button>{% endif %}</form>
+      </div></footer>
+    </li>
+    {% endfor %}
+  </ol>
+  {% elif q or status or f_start or f_end %}{{ empty_state('search', 'No dressing records match these filters', '', url_for('portal.treatments', tab='dressings', **W), 'Clear filters') }}
+  {% else %}{{ empty_state('bandage', 'No dressing changes recorded', 'Record each dressing change: date, type, who changed it and what you noticed.') }}{% endif %}
+</section>
+
+{# ================================================================= TIMELINE #}
+{% elif tab == 'timeline' %}
+<form method="get" class="card tt-filters tt-tl-filters">
+  <input type="hidden" name="tab" value="timeline">{% if wound %}<input type="hidden" name="wound" value="{{ wound.id }}">{% endif %}
+  <fieldset class="tt-chips"><legend>Show</legend>
+    <label class="tt-chip"><input type="checkbox" data-all {{ 'checked' if not kinds_on }}><span>All</span></label>
+    {% for k, l in kinds.items() %}<label class="tt-chip"><input type="checkbox" name="kind" value="{{ k }}" {{ 'checked' if k in kinds_on }}><span>{{ l }}</span></label>{% endfor %}
+  </fieldset>
+  <label>From<input type="date" name="from" value="{{ f_start.isoformat() if f_start }}"></label>
+  <label>To<input type="date" name="to" value="{{ f_end.isoformat() if f_end }}"></label>
+  <div class="tt-filter-btns"><button class="btn small primary">{{ icon('search') }}Apply</button>
+    <a class="btn small ghost" href="{{ url_for('portal.treatments', tab='timeline', **W) }}">Clear</a></div>
+</form>
+<section class="card">
+  <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('history') }}</span><div><h2>Treatment timeline</h2><p>{{ tl_events|length }} event{{ 's' if tl_events|length != 1 }} · newest first</p></div></div></div>
+  {% if tl_events %}
+  <ol class="tt-tl">
+    {% for e in tl_events %}
+    {% if loop.first or e.at.date() != loop.previtem.at.date() %}<li class="tt-tl-day">{{ e.at|datefmt('%A, %d %b %Y') }}</li>{% endif %}
+    <li class="tt-ev k-{{ e.kind }}">
+      <span class="tt-ev-dot" aria-hidden="true"></span>
+      <div class="tt-ev-body">
+        <div class="tt-ev-top"><span class="tt-ev-cat">{{ e.kind_label }}</span><span class="tt-ev-time">{{ 'Date only' if e.date_only else e.at.strftime('%H:%M') }}</span></div>
+        <b>{{ e.title }}</b>
+        {% if e.desc %}<p>{{ e.desc }}</p>{% endif %}
+        <div class="tt-ev-meta"><span>{{ icon('map-pin') }}{{ e.wound }}</span><span>{{ e.source }}</span>{% if e.status %}<span class="pill neutral">{{ e.status }}</span>{% endif %}
+          {% if e.link %}<a href="{{ e.link }}">View details{{ icon('chevron-right') }}</a>{% endif %}</div>
+      </div>
+    </li>
+    {% endfor %}
+  </ol>
+  {% elif kinds_on or f_start or f_end %}{{ empty_state('search', 'No events match these filters', '', url_for('portal.treatments', tab='timeline', **W), 'Clear filters') }}
+  {% else %}{{ empty_state('history', 'Nothing on the timeline yet', 'Treatments, medicines, dressings, photos and reviews will appear here as you record them.') }}{% endif %}
+</section>
+
+{# ================================================================= CORRELATION #}
+{% elif tab == 'correlation' %}
+{% set cw = cwound %}
+<section class="card tt-corr">
+  <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('chart') }}</span><div><h2>Treatment & healing timeline · {{ cw.label }}</h2>
+    <p>Treatment periods, medicines, dressings and photos on one date axis. Wound size is shown only for photos with a confirmed scale.</p></div></div>
+    {% if not wound and patient.wounds|length > 1 %}<span class="pill ai">Choose a wound above to switch</span>{% endif %}</div>
+  <div class="tt-legend" aria-hidden="true">
+    <span><i class="lg-tr"></i>Treatment period</span><span><i class="lg-med"></i>Medicine period</span><span><i class="lg-dr"></i>Dressing change</span>
+    <span><i class="lg-meas"></i>Valid measurement (cm²)</span><span><i class="lg-photo"></i>Photo, no confirmed scale</span><span><i class="lg-rev"></i>Clinical review</span><span><i class="lg-today"></i>Today</span>
+  </div>
+  <div class="tt-chart-wrap"><div id="corrChart" class="tt-chart" role="img" aria-label="Treatment and healing chart for {{ cw.label }}. A table of the same data follows."></div>
+    <aside id="corrDetail" class="tt-detail" aria-live="polite"><p class="muted">Select any marker or bar to see its details here.</p></aside></div>
+  {% if chart.measurements|length < 2 %}
+  <p class="tt-note warn">{{ icon('alert') }}{{ 'Only one' if chart.measurements|length == 1 else 'No' }} photo{{ '' if chart.measurements|length == 1 else 's' }} of this wound {{ 'has' if chart.measurements|length == 1 else 'have' }} a confirmed physical scale{{ ', so no size line can be drawn' }}. {{ chart.photos|length - chart.measurements|length }} photo(s) are shown as markers only. Add a ruler or reference sticker to future photos to get measurements. Nothing is estimated in their place.</p>
+  {% endif %}
+  <details class="tt-table"><summary>Show the chart data as a table</summary>
+    <div class="table-wrap"><table><thead><tr><th>Date</th><th>Type</th><th>Details</th></tr></thead><tbody>
+      {% for m in chart.measurements %}<tr><td>{{ m.date }}</td><td>Valid measurement</td><td>{{ m.area }} cm² ({{ m.length }} × {{ m.width }} cm, {{ m.scale }})</td></tr>{% endfor %}
+      {% for p in chart.photos if not p.measured %}<tr><td>{{ p.date }}</td><td>Photo</td><td>No confirmed scale · not a measurement</td></tr>{% endfor %}
+      {% for t in chart.treatments %}<tr><td>{{ t.start }} – {{ t.end if t.end_kind != 'open' else 'ongoing' }}</td><td>Treatment</td><td>{{ t.name }} ({{ t.category }}, {{ t.status }})</td></tr>{% endfor %}
+      {% for m in chart.medications %}<tr><td>{{ m.start or 'start not saved' }} – {{ m.end or 'no end date' }}</td><td>Medicine</td><td>{{ m.name }}{{ ' · not linked to a wound' if not m.linked }}</td></tr>{% endfor %}
+      {% for d in chart.dressings %}<tr><td>{{ d.date }}</td><td>Dressing</td><td>{{ d.event }}{{ ' · ' ~ d.type if d.type }}</td></tr>{% endfor %}
+      {% for r in chart.reviews %}<tr><td>{{ r.date }}</td><td>Clinical review</td><td>{{ r.title }}</td></tr>{% endfor %}
+    </tbody></table></div></details>
+</section>
+
+<section class="card">
+  <div class="card-head"><div class="card-title"><span class="t-ic mint">{{ icon('bulb') }}</span><div><h2>Treatment response overview</h2>
+    <p><span class="pill ai">{{ icon('sparkles') }}AI-assisted observations, not clinical conclusions</span></p></div></div></div>
+  <p class="tt-note">{{ icon('info') }}{{ caveat }}</p>
+  {% if trend %}<div class="tt-obs neutral"><b>Latest two valid measurements</b><p>{{ trend }}</p></div>{% endif %}
+  {% if chart.treatments %}
+  <div class="tt-obs-grid">
+    {% for t in chart.treatments %}{% set p = t.period %}
+    <article class="tt-obs-card">
+      <header><b>{{ t.name }}</b><span class="pill neutral">{{ t.status }}</span></header>
+      <small class="muted">{{ t.category }} · {{ p.start }} to {{ p.end }}{{ ' (today; not completed)' if t.end_kind != 'completed' }}</small>
+      <ul>{% for tone, text in p.observations %}<li class="o-{{ tone }}">{{ text }}</li>{% endfor %}</ul>
+      <small class="muted">{{ p.photos }} photo(s) · {{ p.valid }} valid measurement(s) · {{ p.dressings }} dressing record(s){{ ' · medicines: ' ~ p.medications|join(', ') if p.medications }}</small>
+    </article>
+    {% endfor %}
+  </div>
+  {% else %}{{ empty_state('heart-pulse', 'No treatment periods for this wound', 'Add a treatment to see what was recorded during its period.', url_for('portal.treatments', tab='treatments', **W), 'Go to Treatments', True) }}{% endif %}
+</section>
+
+<section class="card" id="periodCompare" data-url="{{ url_for('care.api_period') }}" data-wound="{{ cw.id }}">
+  <div class="card-head"><div class="card-title"><span class="t-ic amber">{{ icon('compare') }}</span><div><h2>Compare two periods</h2>
+    <p>For example, before and after a treatment started. Only saved, scale-confirmed measurements are used.</p></div></div></div>
+  <div class="tt-cmp-form">
+    {% set tr0 = chart.treatments[0] if chart.treatments else none %}
+    <fieldset><legend>Period A</legend><label>From<input type="date" name="a_start"></label><label>To<input type="date" name="a_end" {% if tr0 %}value="{{ tr0.start }}"{% endif %}></label></fieldset>
+    <fieldset><legend>Period B</legend><label>From<input type="date" name="b_start" {% if tr0 %}value="{{ tr0.start }}"{% endif %}></label><label>To<input type="date" name="b_end" value="{{ today.isoformat() }}"></label></fieldset>
+    <button type="button" class="btn primary" data-compare>{{ icon('compare') }}Compare</button>
+  </div>
+  {% if chart.treatments %}<div class="tt-presets"><span class="muted">Quick fill:</span>
+    {% for t in chart.treatments %}<button type="button" class="btn small ghost" data-preset='{{ {"b_start": t.start, "b_end": t.period.end}|tojson }}'>Before / during {{ t.name }}</button>{% endfor %}</div>{% endif %}
+  <div class="tt-cmp-out" aria-live="polite"></div>
+</section>
+<script type="application/json" id="corrData">{{ chart|tojson }}</script>
+
+{# ================================================================= SUMMARY #}
+{% elif tab == 'summary' %}
+<form method="get" class="card tt-filters no-print">
+  <input type="hidden" name="tab" value="summary">{% if wound %}<input type="hidden" name="wound" value="{{ wound.id }}">{% endif %}
+  <label>From<input type="date" name="from" value="{{ f_start.isoformat() if f_start }}"></label>
+  <label>To<input type="date" name="to" value="{{ f_end.isoformat() if f_end }}"></label>
+  <div class="tt-filter-btns"><button class="btn small primary">{{ icon('refresh') }}Update summary</button>
+    <button type="button" class="btn small ghost" onclick="window.print()">{{ icon('download') }}Print</button></div>
+</form>
+{% set S = summary.sections %}
+<section class="card tt-summary">
+  <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('report') }}</span><div><h2>Treatment history summary</h2>
+    <p>{{ wound.label if wound else 'All wounds' }} · {{ (summary.start|datefmt) if summary.start else 'all records' }} to {{ summary.end|datefmt }}</p></div></div></div>
+  <div class="tt-src-key"><span class="src patient">Patient-entered</span><span class="src ai">AI image analysis</span><span class="src clinician">Clinician-verified</span></div>
+  {% for key, title, ic in [('treatments','Treatments','heart-pulse'), ('medications','Medications','pill'), ('dressings','Dressing changes','bandage'),
+                           ('measurements','Wound measurements','ruler'), ('appearance','Wound appearance (AI estimates)','eye'), ('symptoms','Symptoms (patient-reported)','activity'),
+                           ('clinician','Clinician reviews','shield')] %}
+  <div class="tt-sum-sec"><h3>{{ icon(ic) }}{{ title }}</h3>
+    {% if S[key] %}<ul>{% for head, text, src in S[key] %}<li><span class="src {{ src }}">{{ sources[src] }}</span><b>{{ head }}</b> {{ text }}</li>{% endfor %}</ul>
+    {% else %}<p class="muted">Nothing recorded in this range.</p>{% endif %}</div>
+  {% endfor %}
+  <div class="tt-sum-sec missing"><h3>{{ icon('alert') }}Missing information</h3>
+    {% if S.missing %}<ul>{% for m in S.missing %}<li>{{ m }}</li>{% endfor %}</ul>{% else %}<p class="muted">No gaps found in the records checked.</p>{% endif %}</div>
+  <p class="tt-note">{{ icon('info') }}This summary only organises what is saved. It is not a diagnosis. AI image estimates are not clinician-verified measurements.</p>
+</section>
+{% endif %}
+{% endif %}
+</div>
+
+{# ================================================================= DIALOGS #}
+{% if patient and patient.wounds %}
+{% set wsel %}{% for w in patient.wounds %}<option value="{{ w.id }}" {{ 'selected' if (wound and w.id == wound.id) or (not wound and loop.first) }}>{{ w.label }}</option>{% endfor %}{% endset %}
+<dialog class="mw-dialog tt-dlg" id="dlgTreatment" aria-labelledby="dlgTreatmentT">
+  <form method="post" class="form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ here }}">
+    <div class="mw-dialog-head"><span class="mw-stat-ic">{{ icon('heart-pulse') }}</span><div><h2 id="dlgTreatmentT" data-dlg-title>Add a treatment</h2><p>Record a treatment your care team gave or recommended.</p></div></div>
+    <label>Treatment name <input name="name" required maxlength="160" placeholder="As your clinician named it"></label>
+    <div class="row"><label>Category <select name="category" required>{% for k, v in categories.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
+      <label>Wound <select name="wound_id" required>{{ wsel }}</select></label></div>
+    <label>Description <textarea name="description" rows="2" maxlength="2000"></textarea></label>
+    <div class="row"><label>How often <small>(optional)</small><input name="frequency" maxlength="80" placeholder="e.g. every 2 days"></label>
+      <label>Clinician <small>(optional)</small><input name="clinician" maxlength="120"></label></div>
+    <label>Wound-care instructions <small>(as your care team gave them)</small><textarea name="instructions" rows="2" maxlength="2000"></textarea></label>
+    <div class="row"><label>Start date <input type="date" name="start_date" required></label><label>Expected end <small>(optional)</small><input type="date" name="expected_end"></label></div>
+    <div class="row"><label>Completed on <small>(if finished)</small><input type="date" name="completed_on" max="{{ today.isoformat() }}"></label><label>Review date <small>(optional)</small><input type="date" name="review_date"></label></div>
+    <label>Notes <textarea name="notes" rows="2" maxlength="2000"></textarea></label>
+    <div class="form-foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">{{ icon('save') }}Save</button></div>
+  </form>
+</dialog>
+
+<dialog class="mw-dialog tt-dlg" id="dlgMed" aria-labelledby="dlgMedT">
+  <form method="post" class="form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ here }}">
+    <div class="mw-dialog-head"><span class="mw-stat-ic">{{ icon('pill') }}</span><div><h2 id="dlgMedT" data-dlg-title>Add a medication record</h2><p>Copy the details exactly from your prescription. Leave anything you don't know empty.</p></div></div>
+    <div class="row"><label>Medicine name <input name="name" required maxlength="120"></label>
+      <label>Type <small>(optional)</small><select name="category"><option value="">Not recorded</option>{% for k, v in med_categories.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label></div>
+    <div class="row"><label>Dosage <input name="dosage" maxlength="80" placeholder="e.g. 500 mg"></label><label>Frequency <input name="frequency" maxlength="80" placeholder="e.g. twice a day"></label></div>
+    <div class="row"><label>Route <select name="route"><option value="">Not recorded</option>{% for r in routes %}<option>{{ r }}</option>{% endfor %}</select></label>
+      <label>Wound <select name="wound_id"><option value="">Not linked to a wound</option>{% for w in patient.wounds %}<option value="{{ w.id }}">{{ w.label }}</option>{% endfor %}</select></label></div>
+    <div class="row"><label>Start date <input type="date" name="start_date"></label><label>End date <input type="date" name="end_date"></label></div>
+    <div class="row"><label>Prescribed by <input name="prescriber" maxlength="120"></label>
+      <label>How you are taking it <small>(optional)</small><select name="adherence"><option value="">Not recorded</option>{% for k, v in adherence.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label></div>
+    <label>Instructions <textarea name="instructions" rows="2" maxlength="2000"></textarea></label>
+    <label>Notes <textarea name="notes" rows="2" maxlength="2000"></textarea></label>
+    <div class="form-foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">{{ icon('save') }}Save</button></div>
+  </form>
+</dialog>
+
+<dialog class="mw-dialog tt-dlg" id="dlgDressing" aria-labelledby="dlgDressingT">
+  <form method="post" class="form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ here }}">
+    <div class="mw-dialog-head"><span class="mw-stat-ic">{{ icon('bandage') }}</span><div><h2 id="dlgDressingT" data-dlg-title>Record a dressing change</h2><p>Record what was done. WoundScan AI does not recommend dressings.</p></div></div>
+    <div class="row"><label>Wound <select name="wound_id" required>{{ wsel }}</select></label><label>Date <input type="date" name="applied_on" required max="{{ today.isoformat() }}"></label></div>
+    <div class="row"><label>What was done <select name="event">{% for k, v in events.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
+      <label>Dressing type <input name="dressing_type" maxlength="120" placeholder="As named on the pack"></label></div>
+    <div class="row"><label>Changed by <input name="performed_by" maxlength="120" placeholder="e.g. self, nurse"></label><label>Next dressing date <small>(if planned)</small><input type="date" name="next_due"></label></div>
+    <label>Observations <textarea name="observations" rows="2" maxlength="2000" placeholder="What you noticed when the dressing was changed"></textarea></label>
+    <label>Notes <textarea name="notes" rows="2" maxlength="2000"></textarea></label>
+    <div class="form-foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">{{ icon('save') }}Save</button></div>
+  </form>
+</dialog>
+
+<dialog class="mw-dialog tt-dlg" id="dlgComplete" aria-labelledby="dlgCompleteT">
+  <form method="post" class="form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ here }}">
+    <div class="mw-dialog-head"><span class="mw-stat-ic">{{ icon('check-circle') }}</span><div><h2 id="dlgCompleteT" data-dlg-title>Mark as completed</h2><p>When did this treatment finish?</p></div></div>
+    <label>Completion date <input type="date" name="completed_on" required max="{{ today.isoformat() }}" data-min></label>
+    <div class="form-foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">{{ icon('check') }}Mark completed</button></div>
+  </form>
+</dialog>
+
+<dialog class="mw-dialog tt-dlg" id="dlgStop" aria-labelledby="dlgStopT">
+  <form method="post" class="form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ here }}">
+    <div class="mw-dialog-head"><span class="mw-stat-ic">{{ icon('calendar') }}</span><div><h2 id="dlgStopT" data-dlg-title>Save an end date</h2><p>The last day of this medicine, as your prescriber told you.</p></div></div>
+    <label>End date <input type="date" name="end_date" required data-min></label>
+    <label>Why did it end? <select name="reason">{% for k, v in stop_reasons.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
+    <div class="form-foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">{{ icon('save') }}Save</button></div>
+  </form>
+</dialog>
+
+<dialog class="mw-dialog tt-dlg" id="dlgReminder" aria-labelledby="dlgReminderT">
+  <form method="post" class="form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ here }}">
+    <input type="hidden" name="source_kind"><input type="hidden" name="source_id"><input type="hidden" name="plain">
+    <div class="mw-dialog-head"><span class="mw-stat-ic">{{ icon('alarm') }}</span><div><h2 id="dlgReminderT" data-dlg-title>Add a reminder</h2><p>Shown in <a href="{{ url_for('portal.reminders') }}">Care Reminders</a> in the app. No message or e-mail is sent.</p></div></div>
+    <label>Title <input name="title" required maxlength="160"></label>
+    <div class="row"><label>Date <input type="date" name="due_on" required></label><label>Time <small>(optional)</small><input type="time" name="due_time" value="{{ ui.reminder_time if ui else '' }}"></label></div>
+    <label>Notes <input name="notes" maxlength="1000"></label>
+    <div class="form-foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">{{ icon('alarm') }}Add reminder</button></div>
+  </form>
+</dialog>
+{% endif %}
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/treatments.js') }}"></script>{% endblock %}

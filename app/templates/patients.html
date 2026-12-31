@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}Patients{% endblock %}
+{% block content %}
+<div class="page-head"><h1>Patients</h1></div>
+<div class="grid-2">
+  <section class="card">
+    <div class="card-head">
+      <h2>Patient list</h2>
+      <form method="get" class="inline"><input type="search" name="q" value="{{ q }}" placeholder="Search name or MRN" aria-label="Search patients"></form>
+    </div>
+    {% if patients %}
+    <div class="table-wrap"><table>
+      <thead><tr><th>Name</th><th>MRN</th><th class="num">Age</th><th class="num">Wounds</th><th>Diabetic</th></tr></thead>
+      <tbody>
+      {% for p in patients %}
+        <tr><td><a href="{{ url_for('main.patient_detail', patient_id=p.id) }}">{{ p.name }}</a></td><td>{{ p.mrn }}</td>
+          <td class="num">{{ p.age if p.age is not none else '—' }}</td><td class="num">{{ p.wounds|length }}</td><td>{{ 'Yes' if p.diabetic else 'No' }}</td></tr>
+      {% endfor %}
+      </tbody>
+    </table></div>
+    {% else %}<p class="empty">{{ 'No patients match that search.' if q else 'No patients yet. Add one with the form.' }}</p>{% endif %}
+  </section>
+  <section class="card">
+    <h2>Add patient</h2>
+    <form method="post" class="form">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Medical record number (MRN) <input name="mrn" required></label>
+      <label>Full name <input name="name" required></label>
+      <div class="row">
+        <label>Date of birth <input type="date" name="dob"></label>
+        <label>Sex <select name="sex"><option value="">—</option><option>Female</option><option>Male</option><option>Other</option></select></label>
+      </div>
+      <label class="check"><input type="checkbox" name="diabetic"> Diabetic</label>
+      <label>Notes <textarea name="notes" rows="3"></textarea></label>
+      <button class="btn primary">Add patient</button>
+    </form>
+  </section>
+</div>
+{% endblock %}

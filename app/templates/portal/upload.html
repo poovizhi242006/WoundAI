@@ -1,0 +1,152 @@
+{% extends "portal/base.html" %}
+{% block title %}Upload photo{% endblock %}
+{% block content %}
+{% from "_ui.html" import icon %}
+<header class="p-head">
+  <div>
+    <a class="crumb" href="{{ url_for('portal.home', **({'wound': wound.id} if wound else {})) }}">← My Dashboard</a>
+    {% if wound %}
+    <h1>Add a wound photo</h1>
+    <p class="muted">{{ wound.label }} · just add your photo, we do the rest</p>
+    {% else %}
+    <h1>Upload wound photo</h1>
+    <p class="muted">Tell us where the wound is and add a photo · we do the rest</p>
+    {% endif %}
+  </div>
+  {% if wound %}<div class="p-head-actions">{% include "portal/_wound_switch.html" %}</div>{% endif %}
+</header>
+
+<ol class="steps three" id="steps" aria-label="Upload progress">
+  <li class="on" data-step="1"><span>1</span><div class="step-txt">Add your photo<small>Tap or drag it in</small></div></li>
+  <li data-step="2"><span>2</span><div class="step-txt">Photo check<small>Automatic</small></div></li>
+  <li data-step="3"><span>3</span><div class="step-txt">See your results<small>Automatic</small></div></li>
+</ol>
+
+<form method="post" enctype="multipart/form-data" id="scanForm" class="up-grid">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="photo_marks" id="photoMarks" value="">
+  {% set jid = request.args.get('journal', '')|int %}{% if jid %}<input type="hidden" name="journal_entry" value="{{ jid }}">{% endif %}
+  <input type="hidden" name="roi_x"><input type="hidden" name="roi_y"><input type="hidden" name="roi_w"><input type="hidden" name="roi_h">
+  <input type="hidden" name="calibrated" id="calibrated" value="0">
+  <section class="card">
+    <div class="card-head">
+      <div class="card-title"><span class="t-ic">{{ icon('camera') }}</span><div><h2>Wound photo</h2><p>Add a clear photo of the wound. We check the photo, find the wound and show your results automatically.</p></div></div>
+    </div>
+    <div class="photo-stage" id="stage">
+      <label class="dropzone big" id="dropzone">
+        <input type="file" name="image" id="imageInput" accept="image/*" required>
+        <span id="dropText">
+          <span class="dz-ic" aria-hidden="true">{{ icon('camera') }}</span>
+          <span class="dz-title">Tap to add a photo</span>
+          <span class="dz-sub">or drag and drop up to 5 images here</span>
+          <span class="dz-formats" aria-hidden="true"><span>JPG</span><span>PNG</span><span>WEBP</span></span>
+        </span>
+      </label>
+      <canvas id="canvas" hidden></canvas>
+    </div>
+
+    <div class="photo-thumbs" id="thumbs" hidden></div>
+    <div class="photo-actions">
+      <button type="button" class="btn small" id="changeBtn" hidden>{{ icon('refresh') }}Change photo</button>
+      <label for="imageInput" class="btn small" id="pickBtn">{{ icon('image-plus') }}<span>Add photo</span></label>
+      <span class="photo-count" id="photoCount" hidden></span>
+    </div>
+    <details class="up-advanced" id="advTools">
+      <summary>{{ icon('ruler') }}Optional: a ruler is in the photo, or help find the wound</summary>
+      <p class="small muted">You don't need this. If a ruler or measuring sticker is beside the wound, it is usually found for you below. Use these tools only to mark the ruler yourself or draw a box around the wound.</p>
+      <div class="canvas-tools" id="tools" hidden>
+        <div class="seg" role="radiogroup" aria-label="Canvas tool">
+          <button type="button" class="seg-btn active" data-mode="roi" aria-pressed="true">{{ icon('box') }}Box the wound</button>
+          <button type="button" class="seg-btn" data-mode="cal" aria-pressed="false">{{ icon('ruler') }}Mark ruler</button>
+        </div>
+        <button type="button" class="btn ghost small" id="clearBtn">{{ icon('eraser') }}Clear marks</button>
+      </div>
+    <div class="ruler-bar" id="rulerBar" hidden>
+      <p class="ruler-tip"><strong>Drag a line along your ruler</strong> from one mark to another. Drag the dots to adjust.</p>
+      <div class="ruler-len">
+        <span>The line covers</span>
+        <div class="ruler-chips" role="radiogroup" aria-label="Line length">
+          <button type="button" class="chip active" data-cm="1" aria-pressed="true">1 cm</button>
+          <button type="button" class="chip" data-cm="2" aria-pressed="false">2 cm</button>
+          <button type="button" class="chip" data-cm="5" aria-pressed="false">5 cm</button>
+          <button type="button" class="chip" data-cm="10" aria-pressed="false">10 cm</button>
+        </div>
+        <label class="ruler-other" title="Other length">or <input type="number" id="calCm" value="1" min="0.1" step="0.1" aria-label="Line length in cm"> cm</label>
+      </div>
+    </div>
+    </details>
+    <section class="ref-panel" id="refPanel" data-url="{{ url_for('main.photo_reference') }}" hidden aria-live="polite" aria-label="Ruler and sticker detection"></section>
+    <section class="quality" id="qualityPanel" data-url="{{ url_for('main.photo_quality') }}" hidden aria-live="polite" aria-label="Smart Photo Quality Check"></section>
+  </section>
+
+  <aside class="up-side">
+    <section class="card">
+      {% if not wound %}
+      <div class="side-panel-sec new-wound">
+        <h3 class="sec-h">{{ icon('bandage') }}Your wound</h3>
+        <p class="small muted">First check-in: tell us where the wound is.</p>
+        <div class="form">
+          <label>Wound location <input name="location" placeholder="e.g. Right heel" required></label>
+          <label>Wound type <select name="etiology"><option value="">Not sure</option>{% for e in etiologies %}<option>{{ e }}</option>{% endfor %}</select></label>
+          <label>Onset date <input type="date" name="onset_date"></label>
+        </div>
+      </div>
+      {% endif %}
+      <div class="side-panel-sec">
+        <h3 class="sec-h">{{ icon('ruler') }}Size in cm²</h3>
+        <input type="hidden" name="px_per_cm" id="ppc" value="{{ '%.2f'|format(default_ppc) }}">
+        <p class="status-line" id="calStatus">No confirmed scale</p>
+        <p class="small muted">A size is only given when a real ruler or {{ sticker_cm|num(1) }} cm measuring sticker is in the photo and you confirm it. Without one you still get the wound outline and photo check.</p>
+        <p class="sr-only" id="roiStatus">Wound found automatically</p>
+      </div>
+      <div class="side-panel-sec">
+        <h3 class="sec-h">{{ icon('note') }}Details</h3>
+        <div class="form">
+          <label>Date the photo was taken <input type="datetime-local" name="taken_at" id="takenAt" value="{{ now }}" max="{{ now }}" required></label>
+          <p class="small muted" id="takenNote" aria-live="polite">Uploading an older photo? Enter the day it was actually taken. The upload time is recorded separately.</p>
+          <label>Notes <textarea name="notes" rows="3" placeholder="e.g. Dressing changed yesterday, less pain"></textarea></label>
+        </div>
+      </div>
+      <details class="side-panel-sec sym-sec">
+        <summary class="sec-h">{{ icon('heart-pulse') }}Symptoms today <small>Optional</small></summary>
+        <p class="small muted">Only answer what applies. Anything left blank is recorded as "not reported".</p>
+        <label class="sym-pain">Pain (0 = none, 10 = worst)
+          <select name="pain_score"><option value="">Not reported</option>{% for n in range(11) %}<option value="{{ n }}">{{ n }}</option>{% endfor %}</select></label>
+        <div class="sym-grid">
+          {% for key, label in symptoms %}
+          <fieldset class="sym-row"><legend>{{ label }}</legend>
+            <label><input type="radio" name="sym_{{ key }}" value="yes">Yes</label>
+            <label><input type="radio" name="sym_{{ key }}" value="no">No</label>
+          </fieldset>
+          {% endfor %}
+        </div>
+        <label>Other symptoms <input name="other_symptoms" maxlength="300" placeholder="e.g. itching, warmth around the wound"></label>
+      </details>
+      <button class="btn primary lg block" id="submitBtn">{{ icon('sparkles') }}Upload and analyse</button>
+    </section>
+    <section class="card tips-card">
+      <div class="card-head"><div class="card-title"><span class="t-ic mint">{{ icon('check-circle') }}</span><h2>Photo checklist</h2></div></div>
+      <ul class="checklist">
+        <li>{{ icon('ruler') }}Ruler beside wound</li>
+        <li>{{ icon('camera') }}Camera straight above</li>
+        <li>{{ icon('sun') }}Even light, no flash</li>
+      </ul>
+    </section>
+  </aside>
+</form>
+
+<div class="processing" id="processing" hidden aria-live="assertive">
+  <div class="proc-card">
+    <div class="proc-orb" aria-hidden="true"></div>
+    <h2>Looking at your photo…</h2>
+    <p class="small muted">This usually takes a few seconds. Please keep this page open.</p>
+    <ul class="proc-steps">
+      <li>Checking the photo quality</li>
+      <li>Finding the wound</li>
+      <li>Drawing the wound's outline</li>
+      <li>Preparing your results</li>
+    </ul>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}<script>WoundScan.scanEditor();</script>{% endblock %}

@@ -1,0 +1,8 @@
+{% if patient.wounds|length > 1 %}
+<form method="get" class="wound-switch">
+  <label class="sr-only" for="woundSel">Wound</label>
+  <select id="woundSel" name="wound" onchange="this.form.submit()">
+    {% for w in patient.wounds %}<option value="{{ w.id }}" {{ 'selected' if w.id == wound.id }}>{{ w.label }}{{ ' (healed)' if w.status == 'healed' }}</option>{% endfor %}
+  </select>
+</form>
+{% endif %}

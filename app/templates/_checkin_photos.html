@@ -1,0 +1,41 @@
+{# Photos from one check-in. Needs: checkin (from routes.checkin_photos). #}
+{% from "_ui.html" import icon %}
+{% if checkin and checkin.photos|length > 1 %}
+<section class="card checkin" id="checkin">
+  <div class="card-head">
+    <div class="card-title"><span class="t-ic">{{ icon('camera') }}</span><div><h2>Photos from this check-in</h2><p>{{ checkin.photos|length }} photos · tap one to view it</p></div></div>
+    {% if checkin.spread is not none %}
+      {% if checkin.spread <= 15 %}<span class="pill good">✓ Photos agree within ±{{ checkin.spread|num(0) }}%</span>
+      {% else %}<span class="pill warning">Photos differ by ±{{ checkin.spread|num(0) }}%</span>{% endif %}
+    {% endif %}
+  </div>
+  <div class="checkin-grid">
+    {% for p in checkin.photos %}
+    <button type="button" class="checkin-tile{{ ' on' if loop.first }}"
+            data-src="{{ url_for('main.scan_file', scan_id=p.id, kind='zoom') }}"
+            data-full="{{ url_for('main.scan_file', scan_id=p.id, kind='image') }}"
+            aria-label="Show photo {{ loop.index }}">
+      <img src="{{ url_for('main.scan_file', scan_id=p.id, kind='crop') }}" alt="" loading="lazy">
+      <span class="checkin-meta">
+        <strong>{% if loop.first %}Main photo{% else %}Photo {{ loop.index }}{% endif %}</strong>
+        <span>{% if p.has_measurement %}{{ p.area_cm2|num(2) }} cm²{% elif p.outlined %}Outline found · no confirmed scale{% else %}Not detected{% endif %}</span>
+      </span>
+    </button>
+    {% endfor %}
+  </div>
+  {% if checkin.spread is not none and checkin.spread > 15 %}
+  <p class="small muted">The size is measured on the main photo. Big differences between photos usually mean different camera angles or distances. Next time, hold the camera straight above the wound with a ruler beside it.</p>
+  {% else %}
+  <p class="small muted">The size is measured on the main photo. The other photos are used to check it.</p>
+  {% endif %}
+</section>
+<script>
+document.querySelectorAll("#checkin .checkin-tile").forEach(t => t.addEventListener("click", () => {
+  const img = document.getElementById("viewerImg");
+  if (!img) { window.open(t.dataset.full, "_blank"); return; }
+  img.src = t.dataset.src;
+  document.querySelectorAll("#checkin .checkin-tile").forEach(x => x.classList.toggle("on", x === t));
+  img.scrollIntoView({ behavior: "smooth", block: "center" });
+}));
+</script>
+{% endif %}

@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% from "_macros.html" import trend_badge, alert_icon %}
+{% block title %}Dashboard{% endblock %}
+{% block content %}
+<div class="page-head">
+  <h1>Dashboard</h1>
+  <span class="muted small">Segmentation engine: <strong>{{ backend }}</strong></span>
+</div>
+
+<section class="stats">
+  <div class="stat"><span class="stat-num">{{ stats.patients }}</span><span class="stat-label">Patients</span></div>
+  <div class="stat"><span class="stat-num">{{ stats.active }}</span><span class="stat-label">Active wounds</span></div>
+  <div class="stat"><span class="stat-num">{{ stats.healed }}</span><span class="stat-label">Healed wounds</span></div>
+  <div class="stat"><span class="stat-num">{{ stats.scans }}</span><span class="stat-label">Scans analysed</span></div>
+</section>
+
+{% if alerts %}
+<section class="card">
+  <h2>Needs attention</h2>
+  <ul class="alerts">
+    {% for a in alerts %}
+    <li class="alert {{ a.level }}"><span class="alert-icon" aria-hidden="true">{{ alert_icon(a.level) }}</span>
+      <span><strong>{{ a.level|capitalize }}:</strong> <a href="{{ url_for('main.wound_detail', wound_id=a.wound.id) }}">{{ a.patient.name }} — {{ a.wound.label }}</a>: {{ a.msg }}</span></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+
+<section class="card">
+  <div class="card-head"><h2>Wounds under treatment</h2><a class="btn small" href="{{ url_for('main.patients') }}">+ New patient</a></div>
+  {% if rows %}
+  <div class="table-wrap">
+  <table>
+    <thead><tr><th>Patient</th><th>Wound</th><th class="num">Baseline cm²</th><th class="num">Current cm²</th><th class="num">Area reduction</th><th class="num">Scaffold apps</th><th>Trend</th><th>Last scan</th></tr></thead>
+    <tbody>
+    {% for r in rows %}{% set s = r.summary %}
+      <tr>
+        <td><a href="{{ url_for('main.patient_detail', patient_id=r.patient.id) }}">{{ r.patient.name }}</a><br><small class="muted">MRN {{ r.patient.mrn }}</small></td>
+        <td><a href="{{ url_for('main.wound_detail', wound_id=r.wound.id) }}">{{ r.wound.label }}</a>{% if r.wound.status == 'healed' %} <span class="badge good">Healed</span>{% endif %}</td>
+        <td class="num">{{ s.baseline_area|num(2) if s.n_scans else '—' }}</td>
+        <td class="num">{{ s.current_area|num(2) if s.n_scans else '—' }}</td>
+        <td class="num">{{ (s.par|num ~ '%') if s.n_scans > 1 else '—' }}</td>
+        <td class="num">{{ s.n_applications }}</td>
+        <td>{{ trend_badge(s.trend) }}</td>
+        <td>{{ s.current_date or '—' }}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% else %}
+  <p class="empty">No wounds yet. <a href="{{ url_for('main.patients') }}">Add a patient</a> to start tracking.</p>
+  {% endif %}
+</section>
+{% endblock %}

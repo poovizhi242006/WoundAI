@@ -1,0 +1,159 @@
+{% extends "portal/base.html" %}
+{% block title %}{{ 'Edit journal entry' if entry else 'New journal entry' }}{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/journal.css') }}">{% endblock %}
+{% block content %}
+{% from "_ui.html" import icon %}
+{% set E = entry %}
+{% macro val(k) %}{{ (E[k] if E and E[k] is not none else '') }}{% endmacro %}
+{% macro mic(target) %}<button type="button" class="jr-mic-btn" data-mic="{{ target }}" aria-label="Speak instead of typing" title="Speak instead of typing">{{ icon('mic') }}<span>Speak</span></button>{% endmacro %}
+<div class="jr jr-form-page">
+<header class="p-head">
+  <div><p class="eyebrow"><a href="{{ url_for('portal.journal', wound=wound.id if patient.wounds|length > 1 else none) }}">Daily Wound Journal</a></p>
+    <h1>{{ 'Edit your entry' if E and not E.is_draft else 'Finish your draft' if E else "Today's check-in" }}</h1>
+    <p class="muted">Answer only what you want to. Everything you write here is your own observation.</p></div>
+</header>
+
+<form method="post" enctype="multipart/form-data" class="jr-form" id="jrForm"
+      action="{{ url_for('journal.update', eid=E.id) if E else url_for('journal.create') }}" data-new="{{ '0' if E else '1' }}"
+      data-new-url="{{ url_for('journal.new') }}" data-voice="{{ '1' if request.args.get('voice') else '0' }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="voice_used" value="0"><input type="hidden" name="voice_lang" value="{{ E.voice_lang if E and E.voice_lang else '' }}">
+  <input type="hidden" name="audio_seconds" value=""><input type="file" name="audio" accept="audio/*" hidden id="jrAudioFile">
+  <input type="hidden" name="remove_audio" value="0"><input type="hidden" name="then_upload" value="0">
+
+  {# ---------------------------------------------------------- 1. about this entry #}
+  <section class="card jr-sec">
+    <h2><span class="jr-step">1</span>About this entry</h2>
+    <div class="jr-row3">
+      <label>Wound<select name="wound_id" id="jrWoundSel" required>{% for w in patient.wounds %}<option value="{{ w.id }}" {{ 'selected' if w.id == wound.id }}>{{ w.label }}{{ ' (healed)' if w.status == 'healed' }}</option>{% endfor %}</select></label>
+      <label>Date<input type="date" name="entry_date" value="{{ E.entry_date.isoformat() if E else today.isoformat() }}" max="{{ today.isoformat() }}" required></label>
+      <label>Time <small>(optional)</small><input type="time" name="entry_time" value="{{ E.entry_time if E else now }}"></label>
+    </div>
+    <label>Title <small>(optional)</small><input name="title" maxlength="160" value="{{ val('title') }}" placeholder="e.g. A quieter day"></label>
+  </section>
+
+  {# ---------------------------------------------------------- voice journal #}
+  <section class="card jr-sec jr-voice" id="jrVoice" aria-labelledby="jrVoiceT">
+    <div class="jr-voice-head">
+      <span class="jr-voice-ic">{{ icon('mic') }}</span>
+      <div><h2 id="jrVoiceT">Speak instead of typing</h2><p>Press <b>Speak</b> next to any box below and talk. Your words appear as text that you can check and change before saving.</p></div>
+      <label class="jr-lang">Language<select id="jrLang">{% for k, v in langs.items() %}<option value="{{ k }}" {{ 'selected' if (E and E.voice_lang == k) or (not (E and E.voice_lang) and ui and ui.voice_lang == k) }}>{{ v }}</option>{% endfor %}</select></label>
+    </div>
+    <div class="jr-listening" id="jrListening" hidden role="status"><span class="jr-pulse" aria-hidden="true"></span><span id="jrListeningText">Listening…</span>
+      <button type="button" class="btn small" id="jrListenStop">{{ icon('stop') }}Stop</button></div>
+    <p class="jr-voice-msg" id="jrVoiceMsg" role="status" aria-live="polite" hidden></p>
+
+    <details class="jr-rec" {{ 'open' if E and E.audio_path }}>
+      <summary>{{ icon('mic') }}Optional: save a voice recording with this entry</summary>
+      <div class="jr-rec-body">
+        {% if E and E.audio_path %}
+        <div class="jr-rec-saved" id="jrSavedAudio"><b>Saved recording</b>{% if E.audio_seconds %} <small>({{ E.audio_seconds }} s)</small>{% endif %}
+          <audio controls preload="none" src="{{ url_for('journal.audio', eid=E.id) }}"></audio>
+          <button type="button" class="btn small ghost" id="jrRemoveAudio">{{ icon('trash') }}Remove recording</button></div>
+        {% endif %}
+        <label class="jr-consent"><input type="checkbox" name="audio_consent" value="1" id="jrConsent">
+          <span>I agree that my voice recording is stored with this journal entry in my WoundScan AI account. Only I can play it, and I can delete it at any time. Recording starts only when I press <b>Record</b>.</span></label>
+        <div class="jr-rec-ctl">
+          <button type="button" class="btn" id="jrRecBtn" disabled>{{ icon('mic') }}<span>Record</span></button>
+          <span class="jr-rec-time" id="jrRecTime" aria-live="off">0:00</span>
+          <audio controls id="jrRecPreview" hidden></audio>
+          <button type="button" class="btn small ghost" id="jrRecDiscard" hidden>{{ icon('trash') }}Discard</button>
+        </div>
+        <p class="jr-small muted" id="jrRecMsg" role="status" aria-live="polite"></p>
+      </div>
+    </details>
+  </section>
+
+  {# ---------------------------------------------------------- 2. pain #}
+  <section class="card jr-sec">
+    <h2><span class="jr-step">2</span>Pain and discomfort</h2>
+    <fieldset class="jr-painsel"><legend>How much pain did you have? <small>0 = no pain · 10 = worst pain</small></legend>
+      <div class="jr-pain-scale">
+        {% for n in range(11) %}<label class="jr-pain-opt p{{ n }}"><input type="radio" name="pain" value="{{ n }}" {{ 'checked' if E and E.pain == n }}><span>{{ n }}</span></label>{% endfor %}
+      </div>
+      <div class="jr-pain-words" aria-hidden="true"><span>No pain</span><span>Moderate</span><span>Worst</span></div>
+      <label class="jr-clear"><input type="radio" name="pain" value="" {{ 'checked' if not E or E.pain is none }}><span>I don't want to record pain</span></label>
+    </fieldset>
+    <div class="jr-with-mic"><label>Describe the pain <small>(optional)</small><input name="pain_desc" id="f_pain_desc" maxlength="300" value="{{ val('pain_desc') }}" placeholder="e.g. throbbing at night, sharp when walking"></label>{{ mic('f_pain_desc') }}</div>
+    <fieldset class="jr-seg-field"><legend>Discomfort</legend>
+      <div class="jr-seg">{% for k, v in discomfort.items() %}<label><input type="radio" name="discomfort" value="{{ k }}" {{ 'checked' if E and E.discomfort == k }}><span>{{ v }}</span></label>{% endfor %}
+        <label class="na"><input type="radio" name="discomfort" value="" {{ 'checked' if not E or not E.discomfort }}><span>Skip</span></label></div>
+    </fieldset>
+    {% for k, label in feelings %}
+    <fieldset class="jr-seg-field"><legend>{{ label }}</legend>
+      <div class="jr-seg">{% for s, sl in states.items() %}<label class="s-{{ s }}"><input type="radio" name="{{ k }}" value="{{ s }}" {{ 'checked' if E and E[k] == s }}><span>{{ sl }}</span></label>{% endfor %}
+        <label class="na"><input type="radio" name="{{ k }}" value="" {{ 'checked' if not E or not E[k] }}><span>Skip</span></label></div>
+    </fieldset>
+    {% endfor %}
+  </section>
+
+  {# ---------------------------------------------------------- 3. visible changes #}
+  <section class="card jr-sec">
+    <h2><span class="jr-step">3</span>Changes you noticed</h2>
+    <p class="jr-hint">{{ icon('info') }}These are your own observations. Choose “Less than before” or “More than before” to compare with your last check-in. Leave any you didn't check on “Skip”.</p>
+    <div class="jr-changes">
+      {% for k, label in changes %}
+      <fieldset class="jr-change"><legend>{{ label }}</legend>
+        <div class="jr-seg">{% for s, sl in states.items() %}<label class="s-{{ s }}"><input type="radio" name="{{ k }}" value="{{ s }}" {{ 'checked' if E and E[k] == s }}><span>{{ sl }}</span></label>{% endfor %}
+          <label class="na"><input type="radio" name="{{ k }}" value="" {{ 'checked' if not E or not E[k] }}><span>Skip</span></label></div>
+      </fieldset>
+      {% endfor %}
+    </div>
+    <div class="jr-care" id="jrCare" hidden role="status">{{ icon('alert') }}<p>You noted <b id="jrCareItems"></b>. This is your own observation, not a medical assessment. If you are worried, or if it continues or gets worse, please contact your doctor or nurse for an assessment.</p></div>
+  </section>
+
+  {# ---------------------------------------------------------- 4. observations & reflection #}
+  <section class="card jr-sec">
+    <h2><span class="jr-step">4</span>Your observations</h2>
+    <div class="jr-with-mic tall"><label>What did you notice today? <small>(optional)</small>
+      <textarea name="observation" id="f_observation" rows="4" maxlength="4000" placeholder="How the wound looked or felt, anything unusual, changes you saw…">{{ val('observation') }}</textarea></label>{{ mic('f_observation') }}</div>
+    <div class="jr-prompts" aria-label="Ideas to write about">{% for p in prompts %}<button type="button" class="jr-prompt" data-prompt="{{ p }}">{{ p }}</button>{% endfor %}</div>
+  </section>
+
+  <section class="card jr-sec jr-reflect">
+    <h2><span class="jr-step">5</span>Reflection <small>(all optional)</small></h2>
+    <p class="jr-hint">{{ icon('heart-pulse') }}A space for how you are doing. Write as much or as little as you like.</p>
+    {% for k, label in reflections %}
+    <details class="jr-q" {{ 'open' if E and E[k] }}>
+      <summary>{{ label }}</summary>
+      <div class="jr-with-mic tall"><label class="sr-only" for="f_{{ k }}">{{ label }}</label><textarea name="{{ k }}" id="f_{{ k }}" rows="3" maxlength="4000">{{ val(k) }}</textarea>{{ mic('f_' ~ k) }}</div>
+    </details>
+    {% endfor %}
+  </section>
+
+  {# ---------------------------------------------------------- 6. photo diary #}
+  <section class="card jr-sec">
+    <h2><span class="jr-step">6</span>Photo diary <small>(optional)</small></h2>
+    <p class="jr-hint">{{ icon('camera') }}Attach photos of <b>{{ wound.label }}</b> that you already uploaded, or take a new one. Photos are not copied: the entry links to the photo, and its analysis stays on the photo's own page.</p>
+    {% if scans %}
+    <div class="jr-pick">
+      {% for s in scans %}{% set link = linked.get(s.id) %}
+      <div class="jr-pick-item">
+        <label class="jr-pick-img"><input type="checkbox" name="photo_ids" value="{{ s.id }}" {{ 'checked' if link }}>
+          <img src="{{ url_for('main.scan_file', scan_id=s.id, kind='image') }}" alt="Wound photo taken {{ s.taken_at|datefmt }}" loading="lazy">
+          <span class="jr-pick-check" aria-hidden="true">{{ icon('check') }}</span></label>
+        <div class="jr-pick-meta"><b>Taken {{ s.taken_at|datefmt }}</b><small>Uploaded {{ s.created_at|datefmt if s.created_at else '—' }}{{ ' · date unconfirmed' if s.date_issue }}</small>
+          <input name="photo_note_{{ s.id }}" maxlength="500" value="{{ link.note if link and link.note else '' }}" placeholder="Photo note (optional)" aria-label="Note for photo taken {{ s.taken_at|datefmt }}"></div>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}<p class="muted jr-small">No photos of this wound yet.</p>{% endif %}
+    <button type="button" class="btn" id="jrTakePhoto">{{ icon('camera') }}Take or upload a new photo</button>
+    <small class="jr-small muted">Your entry is saved first, then the photo page opens. The new photo is attached when you come back.</small>
+  </section>
+
+  <div class="jr-foot">
+    {% if E %}<button type="button" class="btn ghost danger-t" form="jrDelete" onclick="document.getElementById('jrDeleteBtn').click()">{{ icon('trash') }}Delete</button>{% endif %}
+    <span class="jr-foot-space"></span>
+    <a class="btn ghost" href="{{ url_for('journal.view', eid=E.id) if E and not E.is_draft else url_for('portal.journal') }}">Cancel</a>
+    {% if not E or E.is_draft %}<button class="btn" name="action" value="draft" formnovalidate>{{ icon('save') }}Save draft</button>{% endif %}
+    <button class="btn primary" name="action" value="submit">{{ icon('check') }}{{ 'Save changes' if E and not E.is_draft else 'Save entry' }}</button>
+  </div>
+</form>
+{% if E %}
+<form method="post" action="{{ url_for('journal.delete', eid=E.id) }}" id="jrDelete" data-confirm="Delete this journal entry{{ ' and its voice recording' if E.audio_path }}? Attached photos stay in your photo history. This can't be undone." hidden>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button id="jrDeleteBtn">Delete</button></form>
+{% endif %}
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/journal.js') }}"></script>{% endblock %}

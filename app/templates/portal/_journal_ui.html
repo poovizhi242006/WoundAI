@@ -1,0 +1,41 @@
+{% from "_ui.html" import icon %}
+{% set STATE_SYM = {'present': '●', 'increased': '▲', 'improved': '▼', 'absent': '○', 'unsure': '?'} %}
+
+{% macro state_chip(label, s, states) -%}
+<span class="jr-chip s-{{ s }}" title="{{ label }}: {{ states[s] }} (patient-reported)"><i aria-hidden="true">{{ STATE_SYM[s] }}</i>{{ label }}<small>{{ states[s] }}</small></span>
+{%- endmacro %}
+
+{% macro pain_badge(p) -%}
+{% if p is not none %}<span class="jr-pain p{{ p }}" title="Pain {{ p }} out of 10 (patient-reported)"><b>{{ p }}</b>/10<small>pain</small></span>{% endif %}
+{%- endmacro %}
+
+{% macro entry_card(e, states, show_wound=True, compact=False) -%}
+<article class="jr-card{{ ' draft' if e.is_draft }}{{ ' compact' if compact }}">
+  <div class="jr-card-date"><small>{{ e.entry_date.strftime('%a') }}</small><b>{{ e.entry_date.day }}</b><small>{{ e.entry_date.strftime('%b') }}</small></div>
+  <div class="jr-card-body">
+    <header>
+      <div>
+        <h3><a href="{{ url_for('journal.edit' if e.is_draft else 'journal.view', eid=e.id) }}">{{ e.title or ('Draft entry' if e.is_draft else 'Daily check-in') }}</a></h3>
+        <p>{{ e.entry_date|datefmt('%d %b %Y') }}{{ ' · ' ~ e.entry_time if e.entry_time }}{{ (' · ' ~ e.wound.label) if show_wound }}</p>
+      </div>
+      <div class="jr-card-badges">
+        {{ pain_badge(e.pain) }}
+        {% if e.is_draft %}<span class="pill warning">Draft</span>{% endif %}
+        {% if e.voice_used or e.audio_path %}<span class="pill ai" title="{{ 'Voice recording saved' if e.audio_path else 'Dictated with voice input' }}">{{ icon('mic') }}{{ 'Voice note' if e.audio_path else 'Voice' }}</span>{% endif %}
+        {% if e.photos %}<span class="pill neutral">{{ icon('camera') }}{{ e.photos|length }}</span>{% endif %}
+        <form method="post" action="{{ url_for('journal.delete', eid=e.id) }}" class="jr-del"
+              data-confirm="Delete this {{ 'draft' if e.is_draft else 'check-in' }} from {{ e.entry_date|datefmt('%d %b %Y') }}{{ ' and its voice recording' if e.audio_path }}? Attached photos stay in your photo history. This can't be undone.">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ request.full_path }}">
+          <button class="btn small ghost danger" title="Delete this check-in" aria-label="Delete this check-in from {{ e.entry_date|datefmt('%d %b %Y') }}">{{ icon('trash') }}<span>Delete</span></button>
+        </form>
+      </div>
+    </header>
+    {% if not compact %}
+    {% set ans = e.answered() %}
+    {% if ans %}<div class="jr-chips">{% for k, label, s, sl in ans %}{{ state_chip(label, s, states) }}{% endfor %}</div>{% endif %}
+    {% if e.observation %}<p class="jr-obs">{{ e.observation|truncate(220) }}</p>{% endif %}
+    {% if e.photos %}<div class="jr-thumbs">{% for ph in e.photos[:4] %}<img src="{{ url_for('main.scan_file', scan_id=ph.scan_id, kind='image') }}" alt="Wound photo from {{ ph.scan.taken_at|datefmt }}" loading="lazy">{% endfor %}</div>{% endif %}
+    {% endif %}
+  </div>
+</article>
+{%- endmacro %}

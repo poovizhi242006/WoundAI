@@ -1,0 +1,458 @@
+{% extends "portal/base.html" %}
+{% block title %}Care Reminders{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/treatments.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/reminders.css') }}">{% endblock %}
+{% block content %}
+{% from "_ui.html" import icon, empty_state %}
+{% set here = url_for('portal.reminders') %}
+
+{% macro cat(kind, label=None) -%}
+<span class="cr-cat cat-{{ families.get(kind, 'gen') }}">{{ icon(icons.get(kind, 'alarm')) }}{{ label or kinds.get(kind, 'Other') }}</span>
+{%- endmacro %}
+{% macro st(o) -%}
+{% set s = o.state(now) %}
+<span class="cr-st st-{{ s }}">{{ icon({'done': 'check-circle', 'snoozed': 'clock', 'upcoming': 'calendar', 'today': 'clock', 'due': 'alarm', 'awaiting': 'info', 'cancelled': 'x'}[s]) }}{{ o.label(now) }}</span>
+{%- if o.moved %} <span class="cr-st st-moved" title="Original schedule: {{ o.key|datefmt('%a %d %b') }}{{ ' at ' ~ o.orig_time if o.orig_time }}">{{ icon('refresh') }}Rescheduled</span>{% endif %}
+{%- endmacro %}
+{% macro occ_btn(o, cls='') -%}
+data-occ='{{ o.json(now)|tojson }}'
+{%- endmacro %}
+{% macro done_form(o, small=True, label='Mark done') -%}
+<form method="post" action="{{ url_for('rem.act', rid=o.r.id) }}" class="cr-inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="next" value="{{ here }}"><input type="hidden" name="occ" value="{{ o.key.isoformat() }}">
+  <button class="btn {{ 'small' if small }} primary" name="action" value="done">{{ icon('check') }}{{ label }}</button></form>
+{%- endmacro %}
+
+<div class="cr" id="cr">
+<header class="p-head cr-head">
+  <div><p class="eyebrow">Wound care</p><h1>Care Reminders</h1>
+    <p class="muted">Plan and confirm your wound-care activities. You enter every schedule; for medicines and dressings, use your care team's instructions. Alerts show inside WoundScan AI{% if prefs and prefs.browser_alerts %} and as browser notifications while it is open{% endif %}.</p></div>
+  {% if patient %}<div class="p-head-actions">
+    <button type="button" class="btn primary" data-new>{{ icon('plus') }}New reminder</button>
+    <button type="button" class="btn" data-speak-today aria-describedby="crVoiceHint">{{ icon('volume') }}Read today aloud</button></div>{% endif %}
+</header>
+
+{% if not patient %}
+<section class="card">{{ empty_state('alarm', 'No patient profile yet', 'Set up your profile and first wound to use Care Reminders.', url_for('portal.welcome'), 'Get started') }}</section>
+{% else %}
+<p class="sr-only" id="crVoiceHint">Reads with your browser's voice in your preferred language from Settings.</p>
+{% set s = d.stats %}
+
+{# ================================================================ dashboard #}
+<section class="cr-hero" aria-label="Care dashboard">
+  {% set n = d.next %}
+  <article class="cr-next{{ ' is-due' if n and n.state(now) == 'due' }}" aria-labelledby="crNextT">
+    <p class="cr-next-eyebrow">{{ icon('sparkles') }}Next care activity</p>
+    {% if n %}
+    <div class="cr-next-main">
+      <span class="cr-next-ic cat-{{ families.get(n.kind, 'gen') }}" aria-hidden="true">{{ icon(icons.get(n.kind, 'alarm')) }}</span>
+      <div class="cr-next-txt">
+        <h2 id="crNextT">{{ n.title }}</h2>
+        <p class="cr-next-when">{{ icon('calendar') }}{{ 'Today' if n.on == today else 'Tomorrow' if (n.on - today).days == 1 else n.on|datefmt('%A %d %B') }}{{ ' · ' ~ n.time if n.time else ' · any time' }}</p>
+        <div class="cr-chips">{{ cat(n.kind) }}{% if n.wound %}<span class="cr-wound">{{ icon('map-pin') }}{{ n.wound.label }}</span>{% endif %}{{ st(n) }}</div>
+      </div>
+      <div class="cr-count" aria-live="off"><b data-count="{{ n.at.isoformat() }}" data-untimed="{{ '1' if not n.time }}">{{ n.remaining(now) }}</b><small>{{ 'time remaining' if n.state(now) in ('upcoming', 'today') else 'status' }}</small></div>
+    </div>
+    <div class="cr-next-act">
+      {% if n.state(now) in ('due', 'today', 'snoozed') %}{{ done_form(n, small=False) }}{% endif %}
+      <button type="button" class="btn" {{ occ_btn(n) }} data-open-occ data-focus="snooze">{{ icon('clock') }}Snooze or reschedule</button>
+      <button type="button" class="btn ghost" {{ occ_btn(n) }} data-speak-occ aria-label="Read {{ n.title }} aloud">{{ icon('volume') }}Read aloud</button>
+    </div>
+    {% else %}
+    <div class="cr-next-empty">
+      <h2 id="crNextT">{{ 'Nothing else scheduled' if d.rems else 'Start your care schedule' }}</h2>
+      <p>{{ 'You have no open activities coming up. Add a reminder for your next dressing change, medicine or appointment.' if d.rems else 'Add reminders for dressing changes, medicines, appointments, photo check-ins and journal entries. You choose every date and time.' }}</p>
+      <button type="button" class="btn primary" data-new>{{ icon('plus') }}New reminder</button>
+    </div>
+    {% endif %}
+  </article>
+
+  <div class="cr-stats">
+    {% set pct = ((s.today_done / s.today) * 100)|round|int if s.today else 0 %}
+    <div class="cr-stat has-ring"><span class="cr-stat-ic">{{ icon('calendar') }}</span>
+      <div><small>Today's scheduled</small><b>{{ s.today }}</b><p>{{ s.today_done }} of {{ s.today }} done</p></div>
+      <svg class="cr-ring" viewBox="0 0 36 36" role="img" aria-label="{{ pct }}% of today's activities marked done"><circle class="bg" cx="18" cy="18" r="15.5"/><circle class="fg" cx="18" cy="18" r="15.5" stroke-dasharray="{{ (pct * 0.974)|round(1) }} 100"/><text x="18" y="21.5">{{ pct }}%</text></svg></div>
+    <div class="cr-stat good"><span class="cr-stat-ic">{{ icon('check-circle') }}</span>
+      <div><small>Completed today</small><b>{{ s.today_done }}</b><p>{{ s.week_done }} in the last 7 days</p></div></div>
+    <div class="cr-stat warn"><span class="cr-stat-ic">{{ icon('info') }}</span>
+      <div><small>Pending</small><b>{{ s.pending }}</b><p>{{ s.attention }} awaiting{{ ' · ' ~ s.snoozed ~ ' snoozed' if s.snoozed }}</p></div></div>
+    <div class="cr-stat"><span class="cr-stat-ic">{{ icon('clock') }}</span>
+      <div><small>Upcoming</small><b>{{ s.upcoming }}</b><p>in the next 7 days</p></div></div>
+  </div>
+</section>
+
+{# ================================================================ tabs #}
+<nav class="cr-tabs" role="tablist" aria-label="Care Reminders sections">
+  {% for key, label, ic, badge in [('today', 'Today', 'sun', s.attention), ('calendar', 'Calendar', 'calendar', 0), ('manage', 'All reminders', 'alarm', d.rems|length),
+     ('consistency', 'Consistency', 'chart', 0), ('journey', 'Care journey', 'route', 0)] %}
+  <button type="button" role="tab" id="tab-{{ key }}" aria-controls="pane-{{ key }}" data-tab="{{ key }}" aria-selected="{{ 'true' if loop.first else 'false' }}">{{ icon(ic) }}<span>{{ label }}</span>{% if badge %}<em>{{ badge }}</em>{% endif %}</button>
+  {% endfor %}
+</nav>
+
+{# ---------------------------------------------------------------- today #}
+<section class="cr-pane" id="pane-today" role="tabpanel" aria-labelledby="tab-today" tabindex="-1">
+<div class="cr-today">
+  <section class="card cr-sched">
+    <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('sun') }}</span><div><h2>Today's care schedule</h2><p>{{ today|datefmt('%A %d %B %Y') }}{{ ' · ' ~ tz if tz }}</p></div></div>
+      <button type="button" class="btn small ghost" data-new data-date="{{ today.isoformat() }}">{{ icon('plus') }}Add</button></div>
+    {% if d.today_list %}
+    <ol class="cr-rail">
+      {% for o in d.today_list %}{% set os = o.state(now) %}
+      <li class="cr-rail-item st-{{ os }}">
+        <span class="cr-rail-time">{% if o.time %}<b>{{ o.time }}</b>{% else %}<b>Any</b><small>time</small>{% endif %}</span>
+        <span class="cr-rail-node" aria-hidden="true">{{ icon({'done': 'check', 'cancelled': 'x', 'snoozed': 'clock'}.get(os, icons.get(o.kind, 'alarm'))) }}</span>
+        <div class="cr-rail-body">
+          <button type="button" class="cr-link" {{ occ_btn(o) }} data-open-occ>{{ o.title }}</button>
+          <div class="cr-chips">{{ cat(o.kind) }}{% if o.wound %}<span class="cr-wound">{{ icon('map-pin') }}{{ o.wound.label }}</span>{% endif %}{{ st(o) }}</div>
+          {% if o.r.description %}<p class="cr-desc">{{ o.r.description }}</p>{% endif %}
+        </div>
+        <div class="cr-rail-act">
+          {% if os in ('due', 'today', 'snoozed') %}{{ done_form(o, label='Done') }}{% endif %}
+          <button type="button" class="btn small ghost" {{ occ_btn(o) }} data-speak-occ aria-label="Read {{ o.title }} aloud">{{ icon('volume') }}</button>
+          <button type="button" class="btn small ghost" {{ occ_btn(o) }} data-open-occ aria-label="More options for {{ o.title }}">{{ icon('more-v') }}</button>
+        </div>
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}
+    {{ empty_state('sun', 'Nothing scheduled for today', 'Activities you schedule for today appear here in time order.' if d.rems else 'Create your first reminder: choose what, when and how often.', compact=True) }}
+    {% endif %}
+  </section>
+
+  <div class="cr-side">
+    {# -------- missed care recovery assistant #}
+    <section class="card cr-recover" aria-labelledby="crRecT">
+      {% if d.attention %}
+      <div class="card-head"><div class="card-title"><span class="t-ic amber">{{ icon('route') }}</span><div><h2 id="crRecT">Schedule needs attention</h2><p>{{ d.attention|length }} activit{{ 'y' if d.attention|length == 1 else 'ies' }} awaiting confirmation</p></div></div></div>
+      <p class="cr-kind-note">These don't have a confirmation yet. If you already did them, mark them done. If not, pick a new time or cancel them. Nothing is marked for you.</p>
+      {% macro rec_item(o) %}
+        <li>
+          <div class="cr-rec-top"><span class="cr-rec-ic cat-{{ families.get(o.kind, 'gen') }}" aria-hidden="true">{{ icon(icons.get(o.kind, 'alarm')) }}</span>
+            <div><button type="button" class="cr-link" {{ occ_btn(o) }} data-open-occ>{{ o.title }}</button>
+              <small>{% if o.on < today %}Date passed · {% endif %}{{ 'Scheduled ' ~ (o.key|datefmt('%a %d %b')) ~ (' at ' ~ o.orig_time if o.orig_time else '') }}{{ ' · moved to ' ~ (o.on|datefmt('%a %d %b')) ~ (' ' ~ o.time if o.time else '') if o.moved }}{{ ' · ' ~ o.wound.label if o.wound }}</small></div></div>
+          <div class="cr-rec-act">
+            {{ done_form(o, label='I did this') }}
+            <form method="post" action="{{ url_for('rem.act', rid=o.r.id) }}" class="cr-inline"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ here }}"><input type="hidden" name="occ" value="{{ o.key.isoformat() }}">
+              <input type="hidden" name="minutes" value="30"><button class="btn small ghost" name="action" value="snooze">{{ icon('clock') }}30 min</button></form>
+            <button type="button" class="btn small ghost" {{ occ_btn(o) }} data-open-occ data-focus="reschedule">{{ icon('calendar') }}Reschedule</button>
+            <form method="post" action="{{ url_for('rem.act', rid=o.r.id) }}" class="cr-inline" data-confirm="Cancel “{{ o.title }}” for {{ o.on|datefmt('%d %b') }}{{ ' only' if o.r.repeats }}?"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ here }}"><input type="hidden" name="occ" value="{{ o.key.isoformat() }}">
+              <button class="btn small ghost" name="action" value="skip">{{ icon('x') }}{{ 'Skip this time' if o.r.repeats else 'Cancel' }}</button></form>
+          </div>
+        </li>
+      {% endmacro %}
+      <ul class="cr-rec-list">{% for o in d.attention[:5] %}{{ rec_item(o) }}{% endfor %}</ul>
+      {% if d.attention|length > 5 %}
+      <details class="cr-rec-more"><summary>Show all {{ d.attention|length }} activities awaiting confirmation</summary>
+        <ul class="cr-rec-list">{% for o in d.attention[5:] %}{{ rec_item(o) }}{% endfor %}</ul></details>
+      {% endif %}
+      {% if d.stale %}<p class="cr-foot-note">{{ d.stale }} older repeating activit{{ 'y' if d.stale == 1 else 'ies' }} without a confirmation {{ 'is' if d.stale == 1 else 'are' }} kept in your care journey, not here.</p>{% endif %}
+      {% else %}
+      <div class="cr-clear"><span class="cr-clear-ic">{{ icon('check-circle') }}</span><div><h2 id="crRecT">Nothing awaiting confirmation</h2><p>Every activity whose time has come is confirmed, rescheduled or still ahead.</p></div></div>
+      {% endif %}
+    </section>
+
+    {% if d.conflicts %}
+    <section class="card cr-conf" aria-labelledby="crConfT">
+      <div class="card-head"><div class="card-title"><span class="t-ic amber">{{ icon('layers') }}</span><div><h2 id="crConfT">Possible time conflicts</h2><p>Activities within {{ conflict_min }} minutes of each other · next 30 days</p></div></div></div>
+      <ul class="cr-conf-list">
+        {% for c in d.conflicts[:4] %}
+        <li><b>{{ c.date|datefmt('%a %d %b') }}</b>
+          <ul>{% for o in c['items'] %}<li><span class="cr-conf-time">{{ o.time }}</span><button type="button" class="cr-link" {{ occ_btn(o) }} data-open-occ data-focus="reschedule">{{ o.title }}</button>{{ cat(o.kind) }}</li>{% endfor %}</ul></li>
+        {% endfor %}
+      </ul>
+      <p class="cr-foot-note">Nothing has been changed. Open an activity to move it, or keep both if that suits you.</p>
+    </section>
+    {% endif %}
+
+    {% if d.snoozed %}
+    <section class="card" aria-labelledby="crSnT">
+      <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('clock') }}</span><div><h2 id="crSnT">Snoozed</h2><p>Comes back after the snooze ends</p></div></div></div>
+      <ul class="tt-mini">{% for o in d.snoozed %}<li><div><b>{{ o.title }}</b><small class="rm-snoozed">{{ icon('clock') }}Alert snoozed until {{ o.snoozed_until|datefmt('%a %d %b, %H:%M') }}</small></div>
+        <form method="post" action="{{ url_for('rem.act', rid=o.r.id) }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ here }}"><input type="hidden" name="occ" value="{{ o.key.isoformat() }}"><button class="btn small ghost" name="action" value="unsnooze">Unsnooze</button></form></li>{% endfor %}</ul>
+    </section>
+    {% endif %}
+
+    <section class="card cr-notify" aria-labelledby="crNtT">
+      <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('bell') }}</span><div><h2 id="crNtT">Alerts</h2><p>Follow Settings › Notifications</p></div></div></div>
+      <ul class="cr-nt">
+        <li><span>{{ icon('monitor') }}</span><div><b>Inside WoundScan AI</b><small>{% if prefs and prefs.in_app_alerts %}On{% if prefs.quiet_start and prefs.quiet_end %} · quiet {{ prefs.quiet_start }}–{{ prefs.quiet_end }}{% endif %}{% else %}Off{% endif %}</small></div></li>
+        <li><span>{{ icon('bell') }}</span><div><b>Browser notifications</b><small data-bn-status>{{ 'On' if prefs and prefs.browser_alerts else 'Off' }} · only while WoundScan AI is open in a tab</small></div>
+          <button type="button" class="btn small" data-bn-toggle>{{ 'Turn off' if prefs and prefs.browser_alerts else 'Turn on' }}</button></li>
+      </ul>
+      <p class="cr-foot-note" data-bn-msg hidden></p>
+      <a class="btn small ghost" href="{{ url_for('portal.settings') }}#notifications">{{ icon('settings') }}Notification settings</a>
+    </section>
+
+    {% set unset = suggestions|rejectattr('reminder')|rejectattr('overdue')|list %}
+    {% if unset %}
+    <section class="card">
+      <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('sparkles') }}</span><div><h2>Dates from your records</h2><p>Saved in your treatments, dressings and medicines · not yet reminders</p></div></div></div>
+      <ul class="tt-mini">
+        {% for u in unset[:6] %}
+        <li><div><b>{{ u.title }}</b><small>{{ u.date|datefmt }}{{ ' · ' ~ u.wound if u.wound }}</small></div>
+          <form method="post" action="{{ url_for('care.reminder_add') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="source_kind" value="{{ u.source[0] }}"><input type="hidden" name="source_id" value="{{ u.source[1] }}">
+            <input type="hidden" name="due_on" value="{{ u.date.isoformat() }}"><input type="hidden" name="title" value="{{ u.title }}">
+            {% if prefs and prefs.reminder_time %}<input type="hidden" name="due_time" value="{{ prefs.reminder_time }}">{% endif %}
+            <button class="btn small ghost">{{ icon('alarm') }}Remind me</button></form></li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endif %}
+  </div>
+</div>
+</section>
+
+{# ---------------------------------------------------------------- calendar #}
+<section class="cr-pane" id="pane-calendar" role="tabpanel" aria-labelledby="tab-calendar" tabindex="-1">
+  <div class="card cr-cal">
+    <div class="cr-cal-bar">
+      <div class="cr-cal-nav">
+        <button type="button" class="btn small ghost" data-cal-step="-1" aria-label="Previous">{{ icon('chevron-left') }}</button>
+        <h2 id="calTitle" aria-live="polite">Calendar</h2>
+        <button type="button" class="btn small ghost" data-cal-step="1" aria-label="Next">{{ icon('chevron-right') }}</button>
+        <button type="button" class="btn small" data-cal-today>Today</button>
+      </div>
+      <div class="cr-seg" role="group" aria-label="Calendar view">
+        <button type="button" data-cal-view="month" aria-pressed="true">Month</button><button type="button" data-cal-view="week" aria-pressed="false">Week</button><button type="button" data-cal-view="day" aria-pressed="false">Day</button>
+      </div>
+    </div>
+    <div class="cr-filters" data-cal-filters>
+      <label>Wound<select data-f="wound"><option value="">All wounds</option><option value="none">Not linked to a wound</option>{% for w in patient.wounds %}<option value="{{ w.id }}">{{ w.label }}{{ ' (healed)' if w.status == 'healed' }}</option>{% endfor %}</select></label>
+      <label>Type<select data-f="kind"><option value="">All types</option>{% for k, v in kinds.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
+      <label>Status<select data-f="state"><option value="">Any status</option><option value="open">Open (not done)</option><option value="done">Completed</option><option value="awaiting">Awaiting confirmation</option><option value="snoozed">Snoozed</option><option value="moved">Rescheduled</option><option value="cancelled">Cancelled</option></select></label>
+    </div>
+    <div class="cr-cal-body">
+      <div class="cr-cal-grid" id="calGrid" aria-describedby="calTitle"></div>
+      <aside class="cr-cal-day" id="calDay" aria-live="polite"></aside>
+    </div>
+    <ul class="cr-legend" aria-label="Activity types">
+      {% for fam, label, ic in [('med', 'Medication', 'pill'), ('dress', 'Dressing & cleaning', 'bandage'), ('visit', 'Appointments & reviews', 'calendar'), ('photo', 'Photo check-in', 'camera'), ('journal', 'Journal', 'book'), ('gen', 'General & custom', 'heart-pulse')] %}
+      <li><span class="cr-dot cat-{{ fam }}"></span>{{ label }}</li>{% endfor %}
+    </ul>
+  </div>
+</section>
+
+{# ---------------------------------------------------------------- manage #}
+<section class="cr-pane" id="pane-manage" role="tabpanel" aria-labelledby="tab-manage" tabindex="-1">
+  <div class="card">
+    <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('alarm') }}</span><div><h2>All reminders</h2><p>{{ d.rems|length }} reminder{{ 's' if d.rems|length != 1 }} · edit, pause, cancel or review history</p></div></div>
+      <button type="button" class="btn small primary" data-new>{{ icon('plus') }}New reminder</button></div>
+    {% if d.rems %}
+    <div class="cr-filters" data-man-filters>
+      <label class="cr-search">Search<input type="search" data-m="q" placeholder="Title or notes"></label>
+      <label>Wound<select data-m="wound"><option value="">All wounds</option><option value="none">Not linked to a wound</option>{% for w in patient.wounds %}<option value="{{ w.id }}">{{ w.label }}</option>{% endfor %}</select></label>
+      <label>Type<select data-m="kind"><option value="">All types</option>{% for k, v in kinds.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
+      <label>Status<select data-m="life"><option value="">Any status</option><option value="active">Active</option><option value="paused">Paused</option><option value="completed">Completed</option><option value="ended">Ended</option><option value="cancelled">Cancelled</option></select></label>
+    </div>
+    <ul class="cr-man">
+      {% for r in d.rems|sort(attribute='id', reverse=True) %}
+      {% set nx = d.next_by_rem.get(r.id) %}
+      {% set life = 'cancelled' if r.lifecycle == 'cancelled' else 'paused' if r.lifecycle == 'paused' else 'completed' if (not r.repeats and r.done_at) else 'ended' if (r.repeats and r.end_on and r.end_on < today) else 'active' %}
+      <li class="cr-man-item life-{{ life }}" data-life="{{ life }}" data-kind="{{ r.kind }}" data-wound="{{ r.wound_id or 'none' }}" data-q="{{ (r.title ~ ' ' ~ (r.description or '') ~ ' ' ~ (r.notes or ''))|lower }}">
+        <span class="cr-man-ic cat-{{ families.get(r.kind, 'gen') }}" aria-hidden="true">{{ icon(icons.get(r.kind, 'alarm')) }}</span>
+        <div class="cr-man-body">
+          <div class="cr-man-title"><b>{{ r.title }}</b><span class="cr-life life-{{ life }}">{{ {'active': 'Active', 'paused': 'Paused', 'completed': 'Completed', 'ended': 'Ended', 'cancelled': 'Cancelled'}[life] }}</span></div>
+          {% if r.description %}<p class="cr-desc">{{ r.description }}</p>{% endif %}
+          <div class="cr-chips">{{ cat(r.kind) }}{% if r.wound %}<span class="cr-wound">{{ icon('map-pin') }}{{ r.wound.label }}{{ ' · healed' if r.wound.status == 'healed' }}</span>{% endif %}
+            <span class="cr-tag">{{ icon('refresh') }}{{ r.repeat_label }}{{ ' until ' ~ r.end_on|datefmt('%d %b %Y') if r.end_on }}</span>
+            <span class="cr-tag" title="Entered by you; WoundScan AI never sets medication or dressing schedules">{{ icon('person') }}{{ sources.get(r.source or 'self') }} · patient-entered</span>
+            {% if r.notify is sameas false %}<span class="cr-tag">{{ icon('bell') }}Alerts off</span>{% endif %}</div>
+          <p class="cr-man-next">{% if nx %}{{ icon('clock') }}Next: {{ nx.on|datefmt('%a %d %b %Y') }}{{ ' at ' ~ nx.time if nx.time }} · {{ nx.label(now) }}{% elif life == 'completed' %}{{ icon('check-circle') }}Done {{ r.done_at|datefmt('%d %b %Y, %H:%M') }}{% elif life == 'paused' %}{{ icon('pause') }}Paused since {{ r.paused_on|datefmt }}{% elif not r.repeats %}{{ icon('calendar') }}{{ r.due_on|datefmt('%a %d %b %Y') }}{{ ' at ' ~ r.due_time if r.due_time }}{% else %}{{ icon('calendar') }}No upcoming activity{% endif %}</p>
+          {% if r.notes %}<p class="cr-desc"><small>Notes: {{ r.notes }}</small></p>{% endif %}
+        </div>
+        <div class="cr-man-act">
+          <button type="button" class="btn small" data-edit-rem="{{ r.id }}">{{ icon('edit') }}Edit</button>
+          <button type="button" class="btn small ghost" data-history="{{ r.id }}">{{ icon('history') }}History</button>
+          {% for act, label, ic, show in [('pause', 'Pause', 'pause', r.repeats and life == 'active'), ('resume', 'Resume', 'play', life == 'paused'),
+              ('cancel', 'Cancel', 'x', life in ('active', 'paused')), ('restore', 'Restore', 'refresh', life == 'cancelled')] if show %}
+          <form method="post" action="{{ url_for('rem.act', rid=r.id) }}" class="cr-inline"{% if act == 'cancel' %} data-confirm="Cancel “{{ r.title }}”? Its history stays in your care journey and you can restore it later."{% endif %}><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ here }}#manage">
+            <button class="btn small ghost" name="action" value="{{ act }}">{{ icon(ic) }}{{ label }}</button></form>
+          {% endfor %}
+          <form method="post" action="{{ url_for('care.reminder_delete', rid=r.id) }}" class="cr-inline" data-confirm="Delete “{{ r.title }}” and its whole history? This can't be undone. To keep the history, cancel it instead.">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ here }}#manage"><button class="btn small ghost" aria-label="Delete reminder {{ r.title }}">{{ icon('trash') }}</button></form>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    <p class="cr-foot-note" data-man-empty hidden>No reminders match these filters.</p>
+    {% else %}
+    {{ empty_state('alarm', 'No reminders yet', 'Add one yourself, or choose “Remind me” next to a review date, planned dressing or medicine in the Treatment Tracker.') }}
+    {% endif %}
+  </div>
+</section>
+
+{# ---------------------------------------------------------------- consistency #}
+{% set c = d.consistency %}
+<section class="cr-pane" id="pane-consistency" role="tabpanel" aria-labelledby="tab-consistency" tabindex="-1">
+  <p class="cr-explain">{{ icon('info') }}<span>{{ consistency_note }}</span></p>
+  {% if c.has_data %}
+  <div class="cr-kpis">
+    {% for label, x, sub in [('Last 7 days', c.week, 'previous 7 days: ' ~ (c.prev_week.rate ~ '%' if c.prev_week.rate is not none else 'no activities')), ('Last 30 days', c.last30, ''), (c.month_name ~ ' so far', c.month, c.prev_month_name ~ ': ' ~ (c.prev_month.rate ~ '%' if c.prev_month.rate is not none else 'no activities'))] %}
+    <div class="cr-kpi"><small>{{ label }}</small>
+      <b>{{ x.rate ~ '%' if x.rate is not none else '—' }}</b>
+      <div class="cr-meter" role="img" aria-label="{{ x.done }} of {{ x.total }} marked done"><span style="width: {{ x.rate or 0 }}%"></span></div>
+      <p>{{ x.done }} of {{ x.total }} marked done{{ ' · ' ~ x.awaiting ~ ' awaiting' if x.awaiting }}</p>{% if sub %}<p class="cr-kpi-sub">{{ sub }}</p>{% endif %}</div>
+    {% endfor %}
+    <div class="cr-kpi"><small>Fully confirmed days</small><b>{{ c.run }}</b><p>day{{ 's' if c.run != 1 }} in a row with every activity marked done</p></div>
+  </div>
+
+  <section class="card">
+    <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('chart') }}</span><div><h2>Daily completion · last 28 days</h2><p>Each bar is one day's scheduled activities</p></div></div>
+      <ul class="cr-key"><li><span class="k done"></span>Marked done</li><li><span class="k await"></span>Awaiting confirmation</li><li><span class="k snz"></span>Snoozed</li></ul></div>
+    <div class="cr-bars" role="img" aria-label="Daily completion for the last 28 days; the table below has the numbers">
+      {% for day in c.days %}
+      <div class="cr-bar{{ ' today' if day.date == today }}" tabindex="0" data-tip="{{ day.label }}: {% if day.total %}{{ day.done }} of {{ day.total }} done{{ ', ' ~ day.awaiting ~ ' awaiting' if day.awaiting }}{{ ', ' ~ day.snoozed ~ ' snoozed' if day.snoozed }}{% else %}nothing scheduled{% endif %}">
+        <div class="cr-bar-stack" style="height: {{ (100 * day.total / c.peak)|round(1) if day.total else 0 }}%">
+          {% if day.snoozed %}<span class="snz" style="flex: {{ day.snoozed }}"></span>{% endif %}
+          {% if day.awaiting %}<span class="await" style="flex: {{ day.awaiting }}"></span>{% endif %}
+          {% if day.done %}<span class="done" style="flex: {{ day.done }}"></span>{% endif %}
+        </div>
+        <small>{{ day.short }}</small>
+      </div>
+      {% endfor %}
+    </div>
+    <details class="cr-table"><summary>Show as a table</summary>
+      <table><thead><tr><th>Date</th><th>Scheduled</th><th>Done</th><th>Awaiting</th><th>Snoozed</th></tr></thead>
+        <tbody>{% for day in c.days|reverse if day.total %}<tr><td>{{ day.label }}</td><td>{{ day.total }}</td><td>{{ day.done }}</td><td>{{ day.awaiting }}</td><td>{{ day.snoozed }}</td></tr>{% else %}<tr><td colspan="5">No activities were due in the last 28 days.</td></tr>{% endfor %}</tbody></table></details>
+  </section>
+
+  <div class="cr-grid3">
+    <section class="card"><div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('layers') }}</span><div><h2>By activity type</h2><p>Last {{ 90 }} days</p></div></div></div>
+      <ul class="cr-hbars">{% for x in c.by_cat %}<li><div class="cr-hb-top"><span class="cr-cat cat-{{ x.family }}">{{ icon(x.icon) }}{{ x.label }}</span><b>{{ x.rate }}%</b></div>
+        <div class="cr-meter"><span style="width: {{ x.rate }}%"></span></div><small>{{ x.done }} of {{ x.total }} done{{ ' · ' ~ x.awaiting ~ ' awaiting' if x.awaiting }}</small></li>{% endfor %}</ul></section>
+    <section class="card"><div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('map-pin') }}</span><div><h2>By wound</h2><p>Last 90 days</p></div></div></div>
+      <ul class="cr-hbars">{% for x in c.by_wound %}<li><div class="cr-hb-top"><span>{{ x.label }}{{ ' · healed' if x.healed }}</span><b>{{ x.rate }}%</b></div>
+        <div class="cr-meter"><span style="width: {{ x.rate }}%"></span></div><small>{{ x.done }} of {{ x.total }} done</small></li>{% endfor %}</ul></section>
+    <section class="card"><div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('calendar') }}</span><div><h2>By weekday</h2><p>Last 8 weeks</p></div></div></div>
+      <div class="cr-wd">{% for x in c.by_wd %}<div class="cr-wd-col" tabindex="0" data-tip="{{ x.name }}: {{ (x.done ~ ' of ' ~ x.total ~ ' done') if x.total else 'nothing scheduled' }}">
+        <div class="cr-wd-bar"><span style="height: {{ x.rate or 0 }}%" class="{{ 'none' if not x.total }}"></span></div><b>{{ (x.rate ~ '%') if x.rate is not none else '–' }}</b><small>{{ x.short }}</small></div>{% endfor %}</div></section>
+  </div>
+
+  <section class="card">
+    <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('bulb') }}</span><div><h2>Reminder insights</h2><p>Descriptions of your saved reminder history · not medical conclusions</p></div></div></div>
+    {% if d.insights %}
+    <ul class="cr-ins">{% for ic, t, txt in d.insights %}<li><span class="cr-ins-ic">{{ icon(ic if ic != 'trophy' else 'target') }}</span><div><b>{{ t }}</b><p>{{ txt }}</p></div></li>{% endfor %}</ul>
+    {% else %}<p class="muted">Insights appear once some activities have been due.</p>{% endif %}
+  </section>
+  {% else %}
+  <section class="card">{{ empty_state('chart', 'No activity history yet', 'Once scheduled activities have been due, you will see how many you marked done here.', compact=True) }}</section>
+  {% endif %}
+</section>
+
+{# ---------------------------------------------------------------- journey #}
+<section class="cr-pane" id="pane-journey" role="tabpanel" aria-labelledby="tab-journey" tabindex="-1">
+  <div class="card">
+    <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('route') }}</span><div><h2>Care journey</h2><p>Your scheduled activities and every change to them · last 90 days and next 30 days</p></div></div></div>
+    <div class="cr-filters" data-j-filters>
+      <label>From<input type="date" data-j="from"></label><label>To<input type="date" data-j="to"></label>
+      <label>Type<select data-j="kind"><option value="">All types</option>{% for k, v in kinds.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
+      <label>Status<select data-j="state"><option value="">Any status</option><option value="done">Completed</option><option value="awaiting">Awaiting confirmation</option><option value="due">Due now</option><option value="upcoming">Upcoming</option><option value="snoozed">Snoozed</option><option value="moved">Rescheduled</option><option value="cancelled">Cancelled</option><option value="event">Reminder changes</option></select></label>
+      <label>Wound<select data-j="wound"><option value="">All wounds</option><option value="none">Not linked</option>{% for w in patient.wounds %}<option value="{{ w.id }}">{{ w.label }}</option>{% endfor %}</select></label>
+    </div>
+    <div id="journey" class="cr-jr"></div>
+    <button type="button" class="btn small ghost cr-more" data-j-more hidden>Show more</button>
+  </div>
+</section>
+
+<p class="cr-safety">{{ icon('shield') }}<span>{{ safety_note }} Reminders help you organise care; they don't replace your care team's advice.</span></p>
+
+{# ================================================================ dialogs #}
+<dialog class="mw-dialog cr-dlg" id="dlgRem" aria-labelledby="dlgRemT">
+  <form method="post" class="form" action="{{ url_for('care.reminder_add') }}" data-rem-form data-create="{{ url_for('care.reminder_add') }}" data-edit-base="{{ url_for('rem.edit', rid=0) }}" data-check="{{ url_for('rem.check_conflicts') }}" novalidate>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ here }}"><input type="hidden" name="rid" value=""><input type="hidden" name="notify_present" value="1">
+    <div class="mw-dialog-head"><span class="mw-stat-ic">{{ icon('alarm') }}</span><div><h2 id="dlgRemT" data-dlg-title>New reminder</h2><p>Saved to your account and shown on every device you sign in on.</p></div>
+      <button type="button" class="btn small ghost cr-x" data-close aria-label="Close">{{ icon('x') }}</button></div>
+
+    <fieldset class="cr-fs"><legend>What</legend>
+      <label for="fTitle">Title</label>
+      <div class="cr-voice-in"><input id="fTitle" name="title" required maxlength="160" placeholder="e.g. Change heel dressing" autocomplete="off">
+        <button type="button" class="btn ghost cr-mic" data-mic="title" aria-label="Speak the title">{{ icon('mic') }}</button></div>
+      <label for="fDesc">Description <small>(optional)</small></label>
+      <div class="cr-voice-in"><textarea id="fDesc" name="description" maxlength="1000" rows="2" placeholder="What to do, as your care team explained it"></textarea>
+        <button type="button" class="btn ghost cr-mic" data-mic="description" aria-label="Speak the description">{{ icon('mic') }}</button></div>
+      <p class="cr-mic-note" data-mic-note hidden role="status"></p>
+      <span class="cr-lbl" id="fKindL">Type</span>
+      <div class="cr-kinds" role="radiogroup" aria-labelledby="fKindL">
+        {% for k, v in kinds.items() %}<label class="cr-kind cat-{{ families.get(k, 'gen') }}"><input type="radio" name="kind" value="{{ k }}"{{ ' checked' if k == 'medication' }}><span>{{ icon(icons.get(k, 'alarm')) }}{{ v }}</span></label>{% endfor %}
+      </div>
+      <p class="cr-safe-inline" data-safe-note>{{ icon('shield') }}Enter the schedule exactly as your doctor or nurse instructed. WoundScan AI never sets doses or dressing schedules.</p>
+      <label for="fWound">Wound <small>(optional)</small></label>
+      <select id="fWound" name="wound_id"><option value="">Not linked to a wound</option>{% for w in patient.wounds %}<option value="{{ w.id }}">{{ w.label }}{{ ' · ' ~ w.location if w.location and w.location != w.label }}{{ ' (healed)' if w.status == 'healed' }}</option>{% endfor %}</select>
+    </fieldset>
+
+    <fieldset class="cr-fs"><legend>When</legend>
+      <div class="row"><label>Date <span class="sr-only">(start date for repeating reminders)</span><input type="date" name="due_on" required value="{{ today.isoformat() }}"></label>
+        <label><span>Time <small>(optional)</small></span><input type="time" name="due_time" value="{{ prefs.reminder_time if prefs and prefs.reminder_time else '' }}"></label></div>
+      <div class="row"><label>Repeat<select name="repeat">{% for k, v in repeats.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
+        <label data-rep="interval" hidden>Every <span class="cr-num"><input type="number" name="repeat_every" min="1" max="60" value="2"> days</span></label>
+        <label data-rep="end" hidden><span>Ends <small>(optional)</small></span><input type="date" name="end_on"></label></div>
+      <div data-rep="weekly" hidden><span class="cr-lbl" id="fDaysL">On these days</span>
+        <div class="cr-days" role="group" aria-labelledby="fDaysL">{% for i, dn in [(0, 'Mon'), (1, 'Tue'), (2, 'Wed'), (3, 'Thu'), (4, 'Fri'), (5, 'Sat'), (6, 'Sun')] %}<label><input type="checkbox" name="repeat_days" value="{{ i }}"><span>{{ dn }}</span></label>{% endfor %}</div></div>
+      <p class="cr-hint" data-rep-hint></p>
+    </fieldset>
+
+    <fieldset class="cr-fs"><legend>Details</legend>
+      <span class="cr-lbl" id="fSrcL">Where this schedule comes from</span>
+      <div class="cr-src" role="radiogroup" aria-labelledby="fSrcL">{% for k, v in sources.items() %}<label><input type="radio" name="source" value="{{ k }}"{{ ' checked' if k == 'self' }}><span>{{ v }}</span></label>{% endfor %}</div>
+      <p class="cr-hint">Either way it is patient-entered: WoundScan AI does not verify or change it.</p>
+      <label for="fNotes">Notes <small>(optional)</small></label><input id="fNotes" name="notes" maxlength="1000">
+      <label class="cr-check"><input type="checkbox" name="notify" value="1" checked><span>Alert me when this is due <small>(follows your notification settings)</small></span></label>
+    </fieldset>
+
+    <div class="cr-conflict" data-conflict hidden role="alert">
+      <b>{{ icon('layers') }}This overlaps with other activities</b>
+      <p>Activities within {{ conflict_min }} minutes of this time:</p><ul data-conflict-list></ul>
+      <p>You can keep both or change the time. Nothing else will be changed.</p>
+      <div class="cr-conflict-act"><button type="button" class="btn small" data-conflict-fix>Change the time</button><button type="button" class="btn small primary" data-conflict-ok>Save anyway</button></div>
+    </div>
+    <p class="cr-form-err" data-form-err role="alert" hidden></p>
+    <div class="form-foot"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" data-save>{{ icon('save') }}<span>Save reminder</span></button></div>
+  </form>
+</dialog>
+
+<dialog class="mw-dialog cr-dlg" id="dlgOcc" aria-labelledby="dlgOccT">
+  <div class="cr-occ">
+    <div class="mw-dialog-head"><span class="mw-stat-ic" data-o-ic></span><div><h2 id="dlgOccT" data-o-title></h2><p data-o-sub></p></div>
+      <button type="button" class="btn small ghost cr-x" data-close aria-label="Close">{{ icon('x') }}</button></div>
+    <div class="cr-chips" data-o-chips></div>
+    <dl class="cr-dl" data-o-dl></dl>
+    <div class="cr-occ-act" data-o-main></div>
+    <form method="post" class="cr-occ-sec" data-o-form="snooze" id="occSnooze"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next"><input type="hidden" name="occ"><input type="hidden" name="action" value="snooze">
+      <h3>{{ icon('clock') }}Snooze</h3><p class="cr-hint">The alert comes back later. The schedule itself doesn't change.</p>
+      <div class="cr-snz">{% for m, l in [(15, '15 min'), (30, '30 min'), (60, '1 hour')] %}<button class="btn small" name="minutes" value="{{ m }}">{{ l }}</button>{% endfor %}</div>
+      <div class="row"><label>Until a custom time<input type="datetime-local" name="until" data-until></label><button class="btn small" data-until-go>Snooze until then</button></div>
+    </form>
+    <form method="post" class="cr-occ-sec" data-o-form="reschedule" id="occResched"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next"><input type="hidden" name="occ"><input type="hidden" name="action" value="reschedule">
+      <h3>{{ icon('calendar') }}Reschedule</h3><p class="cr-hint" data-o-resched-hint></p>
+      <div class="row"><label>New date<input type="date" name="on" required></label><label><span>New time <small>(optional)</small></span><input type="time" name="time"></label></div>
+      <button class="btn small primary">{{ icon('calendar') }}Move it</button>
+    </form>
+    <div class="cr-occ-sec"><h3>{{ icon('history') }}History</h3><ol class="cr-hist" data-o-hist><li class="muted">Loading…</li></ol></div>
+  </div>
+</dialog>
+
+<dialog class="mw-dialog cr-dlg" id="dlgHist" aria-labelledby="dlgHistT">
+  <div class="mw-dialog-head"><span class="mw-stat-ic">{{ icon('history') }}</span><div><h2 id="dlgHistT" data-h-title>History</h2><p data-h-sub></p></div>
+    <button type="button" class="btn small ghost cr-x" data-close aria-label="Close">{{ icon('x') }}</button></div>
+  <ol class="cr-hist" data-h-list></ol>
+</dialog>
+
+<div class="cr-voice" id="crVoice" role="region" aria-label="Reading aloud" hidden>
+  <span class="cr-voice-ic" aria-hidden="true">{{ icon('volume') }}</span>
+  <div class="cr-voice-txt"><b data-v-state>Reading aloud</b><small data-v-what></small></div>
+  <button type="button" class="btn" data-v-pause>{{ icon('pause') }}<span>Pause</span></button>
+  <button type="button" class="btn" data-v-stop>{{ icon('stop') }}<span>Stop</span></button>
+</div>
+
+<template id="crIcons">{% for nm in "check-circle clock calendar alarm info x history refresh check edit volume plus map-pin pill bandage droplet route camera book clipboard heart-pulse sparkles".split() %}<span data-i="{{ nm }}">{{ icon(nm) }}</span>{% endfor %}</template>
+<script type="application/json" id="crData">{{ payload|tojson }}</script>
+<script type="application/json" id="crRems">{{ rem_json|tojson }}</script>
+<form method="post" id="actForm" hidden><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next"><input type="hidden" name="occ"><input type="hidden" name="action"></form>
+<template id="actUrl">{{ url_for('rem.act', rid=0) }}</template>
+<template id="histUrl">{{ url_for('rem.history', rid=0) }}</template>
+<template id="occApi">{{ url_for('rem.api_occurrences') }}</template>
+{% endif %}
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/reminders.js') }}"></script>{% endblock %}

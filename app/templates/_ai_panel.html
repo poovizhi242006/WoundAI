@@ -1,0 +1,36 @@
+{# AI image assessment for one scan. Expects `scan`. #}
+{% set a = scan.ai %}
+<section class="card ai-card" id="aiPanel" data-url="{{ url_for('main.scan_ai', scan_id=scan.id) }}" data-auto="{{ '1' if ai_enabled() and not a else '0' }}">
+  <div class="card-head">
+    <h2>AI image assessment <span class="badge neutral">AI-generated</span></h2>
+    {% if ai_enabled() %}<button type="button" class="btn small" id="aiRun">{{ 'Re-run analysis' if a else 'Run AI analysis' }}</button>{% endif %}
+  </div>
+  {% if not ai_enabled() %}
+    <p class="empty">AI analysis is off. Add <code>OPENROUTER_API_KEY</code> to <code>.env</code> and restart the app.</p>
+  {% elif not a %}
+    <p class="muted" id="aiStatus">Requesting an assessment from the AI model…</p>
+  {% else %}
+    {% set risk = (a.infection_risk or '')|lower %}
+    <p class="ai-summary">{{ a.summary }}</p>
+    <div class="ai-tags">
+      <span class="badge {{ 'critical' if risk == 'high' else 'warning' if risk == 'moderate' else 'good' if risk == 'low' else 'neutral' }}">{{ '⚠ ' if risk == 'high' }}Infection risk: {{ a.infection_risk or 'n/a' }}</span>
+      {% if a.healing_stage %}<span class="badge neutral">Stage: {{ a.healing_stage }}</span>{% endif %}
+      {% if a.segmentation_check %}<span class="badge {{ 'good' if a.segmentation_check.outline_accurate else 'warning' }}">{{ '✓ Outline looks accurate' if a.segmentation_check.outline_accurate else '! Outline may be inaccurate' }}</span>{% endif %}
+      {% if a.image_quality and not a.image_quality.usable %}<span class="badge warning">! Image quality limited</span>{% endif %}
+    </div>
+    {% if a.red_flags %}
+      <ul class="alerts">{% for f in a.red_flags %}<li class="alert critical"><span class="alert-icon" aria-hidden="true">⚠</span><span>{{ f }}</span></li>{% endfor %}</ul>
+    {% endif %}
+    <dl class="kv ai-kv">
+      {% for key, label in [('wound_bed','Wound bed'),('exudate','Exudate'),('wound_edges','Edges'),('periwound_skin','Periwound skin'),('scaffold_response','Scaffold response')] %}
+        {% if a[key] %}<dt>{{ label }}</dt><dd>{{ a[key] }}</dd>{% endif %}
+      {% endfor %}
+      {% if a.tissue_estimate_pct %}<dt>AI tissue estimate</dt><dd>{% for k, v in a.tissue_estimate_pct.items() %}{{ k|capitalize }} {{ v }}%{{ ' · ' if not loop.last }}{% endfor %}</dd>{% endif %}
+      {% if a.infection_indicators %}<dt>Infection indicators</dt><dd>{{ a.infection_indicators|join('; ') }}</dd>{% endif %}
+      {% if a.segmentation_check and a.segmentation_check.comment %}<dt>Outline check</dt><dd>{{ a.segmentation_check.comment }}</dd>{% endif %}
+      {% if a.image_quality and a.image_quality.issues %}<dt>Image issues</dt><dd>{{ a.image_quality.issues|join('; ') }}</dd>{% endif %}
+    </dl>
+    {% if a.recommendations %}<h3>Recommendations</h3><ul class="ai-list">{% for r in a.recommendations %}<li>{{ r }}</li>{% endfor %}</ul>{% endif %}
+    <p class="small muted">Model {{ scan.ai_model }} · {{ scan.ai_analyzed_at|datefmt('%d %b %Y %H:%M') }}. AI output can be wrong; verify clinically.</p>
+  {% endif %}
+</section>

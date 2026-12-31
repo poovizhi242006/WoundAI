@@ -1,0 +1,91 @@
+{% extends "portal/base.html" %}
+{% block title %}Support request {{ t.ref }}{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/help.css') }}">{% endblock %}
+{% block content %}
+{% from "_ui.html" import icon %}
+{% set ic = {'submitted': 'mail', 'review': 'eye', 'waiting': 'info', 'resolved': 'check-circle', 'closed': 'archive'} %}
+<div class="hs">
+<header class="tk-head">
+  <div>
+    <a class="tk-back" href="{{ url_for('portal.help') }}#requests">{{ icon('chevron-left') }}My support requests</a>
+    <p class="tk-ref">TICKET {{ t.ref }}</p>
+    <h1>{{ t.subject }}</h1>
+    <span class="hs-status s-{{ t.status }}">{{ icon(ic[t.status]) }}{{ t.status_label }}</span>
+  </div>
+  {% if t.is_open %}
+  <form method="post" action="{{ url_for('support.close', ref=t.ref) }}" data-confirm="Close this request? You can send a new one if you need help again.">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button class="btn">{{ icon('archive') }}I no longer need help</button></form>
+  {% endif %}
+</header>
+
+{% set order = ['submitted', 'review', 'resolved', 'closed'] %}
+{% set pos = order.index(t.status) if t.status in order else 1 %}
+<ol class="tk-track" aria-label="Request progress">
+  {% for s in order %}
+  {% set label = statuses[s] if not (s == 'review' and t.status == 'waiting') else statuses['waiting'] %}
+  <li class="{{ 'now' if loop.index0 == pos else 'done' if loop.index0 < pos }}"{{ ' aria-current=step' if loop.index0 == pos }}>
+    <span aria-hidden="true">{{ icon(ic['waiting'] if s == 'review' and t.status == 'waiting' else ic[s]) }}</span>{{ label }}</li>
+  {% endfor %}
+</ol>
+
+<div class="tk-grid">
+  <div>
+    <section class="tk-card" aria-labelledby="tkDescT">
+      <h2 id="tkDescT">Your description</h2>
+      <p class="tk-desc">{{ t.description }}</p>
+      {% if t.attachment_path %}
+      <a class="tk-attach" href="{{ url_for('support.attachment', ref=t.ref) }}">{{ icon('download') }}{{ t.attachment_name or 'Attachment' }}</a>
+      {% endif %}
+    </section>
+
+    <section class="tk-card" aria-labelledby="tkHistT">
+      <h2 id="tkHistT">History</h2>
+      <ol class="tk-tl">
+        {% for e in t.events|reverse %}
+        <li class="{{ e.author }}">
+          <span class="tk-tl-ic" aria-hidden="true">{{ icon('mail' if e.kind == 'submitted' else 'note' if e.kind == 'patient_note' else 'users' if e.author == 'staff' else 'status') }}</span>
+          <div>
+            <b>{% if e.kind == 'submitted' %}Request submitted
+               {% elif e.kind == 'patient_note' %}You added information
+               {% elif e.kind == 'status' and e.author == 'staff' %}Support team changed the status to {{ statuses.get(e.status_to, e.status_to) }}
+               {% elif e.kind == 'status' %}You changed the status to {{ statuses.get(e.status_to, e.status_to) }}
+               {% else %}Message from the support team{% endif %}</b>
+            <time datetime="{{ e.created_at.isoformat(timespec='minutes') }}">{{ e.created_at.strftime('%d %b %Y, %H:%M') }}</time>
+            {% if e.body %}<p class="tk-msg">{{ e.body }}</p>{% endif %}
+          </div>
+        </li>
+        {% endfor %}
+      </ol>
+    </section>
+
+    {% if t.is_open %}
+    <section class="tk-card" aria-labelledby="tkAddT">
+      <h2 id="tkAddT">{{ 'Send the information support asked for' if t.status == 'waiting' else 'Add more information' }}</h2>
+      <form method="post" action="{{ url_for('support.add_note', ref=t.ref) }}" class="hs-form" style="padding:0;border:0;box-shadow:none">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <div class="hs-field"><label for="tkBody">Your message</label>
+          <textarea id="tkBody" name="body" rows="4" required minlength="2" maxlength="{{ note_max }}" placeholder="Anything that helps explain the problem"></textarea></div>
+        <button class="btn primary">{{ icon('note') }}Add to request</button>
+      </form>
+    </section>
+    {% endif %}
+  </div>
+
+  <aside>
+    <section class="tk-card" aria-labelledby="tkFactsT">
+      <h2 id="tkFactsT">Request details</h2>
+      <dl class="tk-facts">
+        <dt>Ticket ID</dt><dd>{{ t.ref }}</dd>
+        <dt>Category</dt><dd>{{ t.category_label }}</dd>
+        <dt>Submitted</dt><dd>{{ t.created_at.strftime('%d %b %Y, %H:%M') }}</dd>
+        <dt>Last updated</dt><dd>{{ t.updated_at.strftime('%d %b %Y, %H:%M') }}</dd>
+        <dt>Name</dt><dd>{{ t.name }}</dd>
+        <dt>Email</dt><dd>{{ t.email or '—' }}</dd>
+      </dl>
+    </section>
+    <p class="tk-note">{{ icon('info') }}<span>Only you and authorised WoundScan AI support staff can see this request. Updates appear here only when a member of the support team changes it; no reply time is promised. For medical concerns, contact your doctor or nurse.</span></p>
+  </aside>
+</div>
+</div>
+{% endblock %}

@@ -1,0 +1,339 @@
+{% extends "portal/base.html" %}
+{% block title %}My Dashboard{% endblock %}
+{% block content %}
+{% from "_ui.html" import icon, empty_state %}
+{% set s = summary %}
+{% set full_name = (current_user.name if patient.relation else patient.name) or current_user.name or 'there' %}
+{% set first = full_name.split(' ')[0] %}
+
+{# ---------------------------------------------------------------- shared cards (both states) #}
+{% macro photo(scan, kind, alt, cls='') -%}
+<span class="ph-frame {{ cls }}" data-photo>
+  <img src="{{ url_for('main.scan_file', scan_id=scan.id, kind=kind) }}" alt="{{ alt }}" loading="lazy" onerror="this.parentNode.classList.add('ph-missing')">
+  <span class="ph-missing-txt">{{ icon('camera') }}Photo unavailable</span>
+</span>
+{%- endmacro %}
+
+{% macro treatment_card() -%}
+<section class="card treat-card">
+  <div class="card-head">
+    <div class="card-title"><span class="t-ic mint">{{ icon('pill') }}</span><div><h2>Treatment overview</h2><p>Collagen–alginate scaffold records</p></div></div>
+    {% if treatment %}<a class="link-more" href="{{ url_for('portal.treatments', wound=wound.id) }}">Tracker{{ icon('arrow-right') }}</a>{% endif %}
+  </div>
+  {% if treatment %}
+  <dl class="kv">
+    <dt>Treatment type</dt><dd>{{ treatment.product or 'Not recorded' }}</dd>
+    <dt>First applied</dt><dd>{{ treatment.first_applied|datefmt if treatment.first_applied else 'Not recorded' }}</dd>
+    <dt>Dressing changes</dt><dd>{{ treatment.changes }} recorded{% if treatment.removals %} · {{ treatment.removals }} removal{{ 's' if treatment.removals != 1 }}{% endif %}</dd>
+    <dt>Latest update</dt><dd>{{ treatment.latest.event|capitalize }} · {{ treatment.latest.applied_on|datefmt }}</dd>
+    {% if scaffold_day %}<dt>Treatment day</dt><dd>Day {{ scaffold_day }}</dd>{% endif %}
+    {% if onset_days is not none %}<dt>Wound age</dt><dd>{{ onset_days }} days</dd>{% endif %}
+  </dl>
+  {% if treatment.latest.notes %}<p class="treat-note">{{ icon('note') }}<span>{{ treatment.latest.notes }}</span></p>{% endif %}
+  <div class="card-actions"><a class="btn small" href="{{ url_for('portal.timeline', wound=wound.id, log=1) }}#dressings">{{ icon('plus') }}Log dressing</a></div>
+  {% else %}
+    {{ empty_state('pill', 'No treatment recorded', 'Log your scaffold dressing to see treatment details here.', url_for('portal.timeline', wound=wound.id, log=1) ~ '#dressings', 'Log dressing', compact=True) }}
+  {% endif %}
+</section>
+{%- endmacro %}
+
+{% macro activity_card(wide=False) -%}
+<section class="card{{ ' act-wide' if wide }}">
+  <div class="card-head"><div class="card-title"><span class="t-ic">{{ icon('history') }}</span><div><h2>Recent activity</h2><p>Newest first, all wounds</p></div></div></div>
+  {% if activity %}
+  <ol class="act">
+    {% for a in activity %}
+    <li><a href="{{ a.href }}">
+      <span class="act-ic">{{ icon(a.icon) }}</span>
+      <span class="act-txt"><b>{{ a.title }}</b><small>{{ a.text }}</small></span>
+      <time datetime="{{ a.when.isoformat() }}">{{ a.when|datefmt('%d %b') }}</time>
+    </a></li>
+    {% endfor %}
+  </ol>
+  {% else %}
+    {{ empty_state('history', 'No activity yet', 'Uploads, AI reviews and treatment entries will appear here.', compact=True) }}
+  {% endif %}
+</section>
+{%- endmacro %}
+
+{% macro reminders_card() -%}
+<section class="card">
+  <div class="card-head">
+    <div class="card-title"><span class="t-ic rose">{{ icon('alarm') }}</span><div><h2>Upcoming</h2><p>Scheduled check-ins and reminders</p></div></div>
+  </div>
+  <ul class="act">
+    <li><a href="{{ url_for('portal.upload', wound=wound.id) }}">
+      <span class="act-ic {{ 'rose' if due.days <= 0 }}">{{ icon('camera') }}</span>
+      <span class="act-txt"><b>Weekly photo check-in</b><small>{{ wound.label }} · every 7 days</small></span>
+      <span class="pill {{ 'warning' if due.overdue else 'good' if due.days > 0 else 'warning' }}">{% if not latest %}Due now{% elif due.overdue %}Overdue{% elif due.days == 0 %}Today{% else %}{{ due.date.strftime('%a %d %b') }}{% endif %}</span>
+    </a></li>
+  </ul>
+  {{ empty_state('calendar', 'No dressing changes or appointments scheduled', 'Reminders you or your care team schedule will appear here.', url_for('portal.reminders'), 'Care Reminders', compact=True) }}
+</section>
+{%- endmacro %}
+
+{# ---------------------------------------------------------------- header #}
+<header class="welcome">
+  <div>
+    <span class="date-chip">{{ icon('calendar') }}{{ today.strftime('%A, %d %B %Y') }}</span>
+    <h1>{{ greeting }}, {{ first }}</h1>
+    {% if not wound %}
+    <p class="welcome-sub">{{ icon('user') }}{{ full_name }} · Welcome to your healing tracker</p>
+    {% else %}
+    <p class="welcome-sub">
+      {{ icon('map-pin') }}{{ wound.location or wound.label }}
+      {% if latest %}
+        · {% if due.overdue %}<span class="bad-t">Your weekly photo is overdue</span>{% elif due.days == 0 %}Your weekly photo is due today{% else %}Next photo in {{ due.days }} day{{ 's' if due.days != 1 }}{% endif %}
+      {% else %}
+        · Let's capture your baseline photo
+      {% endif %}
+    </p>
+    {% endif %}
+  </div>
+  <div class="p-head-actions">
+    {% if wound %}{% include "portal/_wound_switch.html" %}{% endif %}
+    {# Healing Progress, Upload Wound Photo, Notifications and My Profile are in the sidebar; not repeated here. #}
+    {% if latest %}
+    <a class="btn lg" href="{{ url_for('main.report', wound_id=wound.id) }}" target="_blank" rel="noopener">{{ icon('report') }}Report</a>
+    {% endif %}
+  </div>
+</header>
+
+{% if concern %}
+<div class="banner critical" role="alert">
+  <span class="banner-ic" aria-hidden="true">{{ icon('alert') }}</span>
+  <div><b>Contact your care team.</b>
+    {% if ai and ai.see_doctor_now %}AI flagged signs to review.{% elif s.trend == 'deteriorating' %}Wound is larger than last photo.{% else %}Possible infection risk.{% endif %}
+    {% if latest %}<a href="{{ url_for('portal.scan', scan_id=latest.id) }}">Details</a>{% endif %}</div>
+</div>
+{% endif %}
+
+{# ---------------------------------------------------------------- summary cards (all wounds) #}
+<section class="facts dash-facts" aria-label="Summary">
+  <a class="fact" href="{{ url_for('portal.wounds') }}"><span class="t-ic">{{ icon('bandage') }}</span><div><span>Registered wounds</span><b>{{ overview.wounds }}</b></div></a>
+  <a class="fact" href="{{ url_for('portal.wounds') }}"><span class="t-ic mint">{{ icon('activity') }}</span><div><span>Active wounds</span><b>{{ overview.active }}</b></div></a>
+  <a class="fact" href="{{ url_for('portal.timeline', **({'wound': wound.id} if wound else {})) }}"><span class="t-ic amber">{{ icon('camera') }}</span><div><span>Images uploaded</span><b>{{ overview.images }}</b></div></a>
+  <a class="fact" href="{{ url_for('portal.reports') }}"><span class="t-ic rose">{{ icon('report') }}</span><div><span>Completed analyses</span><b>{{ overview.analysed }}</b>
+    <small class="fact-sub">{{ overview.ai_reviews }} with AI review</small></div></a>
+</section>
+
+{% if not wound %}
+{# ------------------------------------------------------------ registered, no wound yet #}
+<section class="reg-card" aria-labelledby="reg-title">
+  <div class="reg-copy">
+    <p class="eyebrow">Get started</p>
+    <h2 id="reg-title">Your Wound Journey Starts Here</h2>
+    <p>Register your first wound to begin documenting and monitoring your healing progress.</p>
+    <a class="btn primary lg reg-cta" href="{{ url_for('portal.upload') }}">{{ icon('plus') }}Register Your First Wound</a>
+  </div>
+  <div class="reg-visual" aria-hidden="true">
+    <img class="reg-fibres" src="{{ url_for('static', filename='img/scaffold/fibres-a.svg') }}" alt="" decoding="async">
+    <div class="ob-frame">
+      <span class="ob-corner tl"></span><span class="ob-corner tr"></span><span class="ob-corner bl"></span><span class="ob-corner br"></span>
+      <span class="ob-cam">{{ icon('camera') }}</span>
+      <b>Baseline photo</b>
+      <small>Not added yet</small>
+      <span class="ob-ruler"></span>
+    </div>
+  </div>
+</section>
+<div class="banner info signed-note">
+  <span class="banner-ic" aria-hidden="true">{{ icon('info') }}</span>
+  <div>Signed in as <b>{{ current_user.email }}</b>. Records belong to the account that created them. If you registered a wound with a different Google account, sign out and sign in with that account.</div>
+</div>
+{{ activity_card(wide=True) }}
+
+{% elif not latest %}
+{# ------------------------------------------------------------ wound registered, no photos yet: same "Get started" card #}
+<section class="reg-card" aria-labelledby="reg-title">
+  <div class="reg-copy">
+    <p class="eyebrow">Get started</p>
+    <h2 id="reg-title">Capture Your Baseline Photo</h2>
+    <p>Upload the first photo of your {{ (wound.location or wound.label)|lower }} wound to begin documenting and monitoring its healing progress.</p>
+    <a class="btn primary lg reg-cta" href="{{ url_for('portal.upload', wound=wound.id) }}">{{ icon('camera') }}Upload Baseline Photo</a>
+  </div>
+  <div class="reg-visual" aria-hidden="true">
+    <img class="reg-fibres" src="{{ url_for('static', filename='img/scaffold/fibres-a.svg') }}" alt="" decoding="async">
+    <div class="ob-frame">
+      <span class="ob-corner tl"></span><span class="ob-corner tr"></span><span class="ob-corner bl"></span><span class="ob-corner br"></span>
+      <span class="ob-cam">{{ icon('camera') }}</span>
+      <b>Baseline photo</b>
+      <small>Not added yet</small>
+      <span class="ob-ruler"></span>
+    </div>
+  </div>
+</section>
+<div class="banner info signed-note">
+  <span class="banner-ic" aria-hidden="true">{{ icon('info') }}</span>
+  <div>Signed in as <b>{{ current_user.email }}</b>. Records belong to the account that created them. If you registered a wound with a different Google account, sign out and sign in with that account.</div>
+</div>
+<div class="p-grid even">
+  {{ treatment_card() }}
+  {{ reminders_card() }}
+</div>
+{{ activity_card(wide=True) }}
+
+{% else %}
+{# ------------------------------------------------------------ populated dashboard #}
+{% set tmap = {'improving': ('good','▼ Improving'), 'closed': ('good','✓ Closed'), 'stalled': ('warning','■ Holding steady'), 'deteriorating': ('critical','▲ Getting larger'), 'baseline only': ('neutral','● Baseline set')} %}
+{% set tc, tt = tmap.get(s.trend, ('neutral', s.trend)) %}
+{% set found = (latest.area_cm2 or 0) > 0 %}
+<section class="hero-grid">
+  <div class="hero-card">
+    <div class="ring-wrap">
+      {% set r = 74 %}{% set c = 2 * 3.14159 * r %}
+      {% if comparable %}
+      <svg class="ring" viewBox="0 0 180 180" role="img" aria-label="Wound {{ closure|round|int }}% smaller than at baseline">
+        <defs><linearGradient id="rg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4C7D71"/><stop offset="1" stop-color="#63978A"/></linearGradient></defs>
+        <circle cx="90" cy="90" r="{{ r }}" class="ring-track"/>
+        <circle cx="90" cy="90" r="{{ r }}" class="ring-val" stroke="url(#rg)" stroke-dasharray="{{ c }}" stroke-dashoffset="{{ c * (1 - closure / 100) }}" transform="rotate(-90 90 90)"/>
+      </svg>
+      <div class="ring-text"><b>{{ closure|round|int }}<small>%</small></b><span>healed</span></div>
+      {% else %}
+      <svg class="ring" viewBox="0 0 180 180" aria-hidden="true"><circle cx="90" cy="90" r="{{ r }}" class="ring-track"/></svg>
+      <div class="ring-text"><span class="ring-ic">{{ icon('eye' if visual.pairs else 'ruler') }}</span><span>{{ 'Baseline' if s.n_scans <= 1 else (visual.pairs|length ~ ' compared' if visual.pairs else 'Not compared yet') }}</span></div>
+      {% endif %}
+    </div>
+    <div class="hero-copy">
+      <p class="eyebrow light">Healing progress</p>
+      {% if comparable %}
+        <h2>{{ closure|round|int }}% smaller since week 1</h2>
+      {% elif visual.pairs %}
+        <h2>Visual progress tracked</h2>
+        <p class="hero-note">Latest: {{ visual.latest.message.short if visual.latest.message else 'compared with the photo before' }} (photo {{ visual.latest.newer.number }} vs {{ visual.latest.older.number }}). {{ visual.points|length }} analysed photos so far. A size in cm² needs a ruler in the photo.</p>
+      {% elif s.n_scans > 1 %}
+        <h2>Photos recorded</h2>
+        <p class="hero-note">Visual progress starts when two photos of this wound have a wound outline. A healing percentage needs ruler-calibrated photos at the start and now.</p>
+      {% else %}
+        <h2>Baseline set</h2>
+        <p class="hero-note">Your next weekly photo will show how the wound is changing.</p>
+      {% endif %}
+      <dl class="hero-stats">
+        {% if s.n_scans > 1 %}<div><dt>Week 1</dt><dd>{% if baseline.measured %}{{ baseline.area_cm2|num(2) }}<small> cm²</small>{% else %}<small>Physical measurement unavailable</small>{% endif %}</dd></div>{% endif %}
+        <div><dt>Now</dt><dd>{% if latest.measured %}{{ latest.area_cm2|num(2) }}<small> cm²</small>{% else %}<small>Physical measurement unavailable</small>{% endif %}</dd></div>
+        {% if s.n_scans > 1 %}<div><dt>Tracked</dt><dd>{{ s.days_followed|round|int }}<small> days</small></dd></div>{% endif %}
+      </dl>
+      <div class="hero-chips">
+        {% if comparable_last %}<span class="chip-dark {{ tc }}">{{ tt }}</span>{% endif %}
+        <span class="chip-dark">{{ s.n_scans }} photo{{ 's' if s.n_scans != 1 }}</span>
+        <span class="chip-dark {{ 'good' if latest.calibrated else '' }}">{{ icon('ruler') }}{{ 'Confirmed scale' if latest.calibrated else 'No confirmed scale' }}</span>
+        {% if comparable and s.projected_closure %}<span class="chip-dark">Closure ~{{ s.projected_closure }}</span>{% endif %}
+      </div>
+      <a class="hero-link" href="{{ url_for('portal.timeline', wound=wound.id) }}">View healing progress{{ icon('arrow-right') }}</a>
+    </div>
+  </div>
+
+  {# latest check-in #}
+  <section class="card latest-card">
+    <div class="card-head">
+      <div class="card-title"><span class="t-ic">{{ icon('camera') }}</span><div><h2>Latest check-in</h2><p>{{ wound.location or wound.label }}</p></div></div>
+      <span class="pill {{ 'good' if found else 'warning' }}">{{ 'Analysed' if found else ('Needs correction' if latest.method|review_message else 'Wound not found') }}</span>
+    </div>
+    <button type="button" class="latest-photo" data-lightbox="{{ url_for('main.scan_file', scan_id=latest.id, kind='image') }}" data-caption="Latest photo · {{ latest.taken_at|datefmt }}" aria-label="View the latest photo full size">
+      {{ photo(latest, 'image', 'Latest wound photo') }}
+      <span class="zoom-hint">{{ icon('eye') }}View</span>
+    </button>
+    <dl class="kv latest-kv">
+      <dt>Taken</dt><dd>{{ latest.taken_at|datefmt('%d %b %Y, %H:%M') }}</dd>
+      {% if latest.created_at and latest.created_at.date() != latest.taken_at.date() %}<dt>Uploaded</dt><dd>{{ latest.created_at|datefmt }}</dd>{% endif %}
+      <dt>Analysis</dt><dd>{% if found %}Wound measured{% elif latest.method|review_message %}Not measured: {{ latest.method|review_message }} Try again with a box{% else %}Wound not detected; try again with a box{% endif %}{% if ai %} · AI review ready{% endif %}</dd>
+    </dl>
+    <div class="card-actions">
+      <a class="btn small" href="{{ url_for('portal.scan', scan_id=latest.id) }}">{{ icon('eye') }}View details</a>
+      <a class="btn primary small" href="{{ url_for('portal.upload', wound=wound.id) }}">{{ icon('upload') }}Upload new photo</a>
+    </div>
+  </section>
+</section>
+
+<section class="kpis">
+  <div class="kpi">
+    <div class="kpi-top"><span class="kpi-ic violet">{{ icon('area') }}</span>
+      {% if comparable %}<span class="kpi-trend {{ 'good' if s.par > 0 else 'bad' if s.par < 0 }}">{{ icon('trend-down' if s.par >= 0 else 'trend-up') }}{{ s.par|abs|num(0) }}% total</span>{% endif %}</div>
+    <div><span class="kpi-label">Wound area</span>
+      {% if latest.measured %}<span class="kpi-num">{{ latest.area_cm2|num(2) }}<small> cm²</small></span>
+      <span class="kpi-sub">{{ latest.length_cm|num(1) }} × {{ latest.width_cm|num(1) }} cm · confirmed scale</span>
+      {% else %}<span class="kpi-num muted-num">—</span>
+      <span class="kpi-sub">Physical measurement unavailable{{ ' · outline found' if found else '' }}</span>{% endif %}</div>
+  </div>
+  <div class="kpi">
+    <div class="kpi-top"><span class="kpi-ic mint">{{ icon('activity') }}</span>
+      {% if comparable_last %}<span class="kpi-trend {{ 'good' if s.last_change_pct < 0 else 'bad' if s.last_change_pct > 0 }}">{{ 'Smaller' if s.last_change_pct < 0 else 'Larger' if s.last_change_pct > 0 else 'Same' }}</span>{% endif %}</div>
+    <div><span class="kpi-label">Weekly change</span>
+      {% if comparable_last %}
+        <span class="kpi-num {{ 'good-t' if s.last_change_pct < 0 else 'bad-t' if s.last_change_pct > 0 }}">{{ '%+.1f'|format(s.last_change_pct) }}<small>%</small></span>
+        <span class="kpi-sub">vs. previous photo</span>
+      {% else %}<span class="kpi-num muted-num">—</span><span class="kpi-sub">{{ 'After your 2nd photo' if s.n_scans <= 1 else 'Needs two calibrated photos' }}</span>{% endif %}
+    </div>
+  </div>
+  <div class="kpi">
+    <div class="kpi-top"><span class="kpi-ic amber">{{ icon('timer') }}</span></div>
+    <div><span class="kpi-label">Healing speed</span>
+      {% if comparable and s.gilman_cm_per_day is defined %}
+        <span class="kpi-num">{{ (s.gilman_cm_per_day * 10)|num(2) }}<small> mm/day</small></span><span class="kpi-sub">Edge advance</span>
+      {% else %}<span class="kpi-num muted-num">—<small> mm/day</small></span><span class="kpi-sub">{{ 'After your 2nd photo' if s.n_scans <= 1 else 'Needs calibrated photos' }}</span>{% endif %}</div>
+  </div>
+  <div class="kpi {{ 'due-now' if due.days <= 0 }}">
+    <div class="kpi-top"><span class="kpi-ic rose">{{ icon('calendar') }}</span>{% if due.days <= 0 %}<span class="kpi-trend bad">{{ 'Overdue' if due.overdue else 'Due' }}</span>{% endif %}</div>
+    <div><span class="kpi-label">Next photo</span>
+      <span class="kpi-num">{% if due.overdue %}Overdue{% elif due.days == 0 %}Today{% else %}{{ due.days }}<small> day{{ 's' if due.days != 1 }}</small>{% endif %}</span>
+      <span class="kpi-sub">{{ due.date.strftime('%a %d %b') }}</span></div>
+  </div>
+</section>
+
+<div class="p-grid even">
+  {# AI insights #}
+  <section class="card ai-insight">
+    <div class="card-head">
+      <div class="card-title"><span class="t-ic">{{ icon('sparkles') }}</span><div><h2>AI insights</h2><p>Latest check-in · {{ latest.taken_at|datefmt }}</p></div></div>
+      <span class="badge ai">AI</span>
+    </div>
+    <ul class="ins">
+      <li><span class="ins-k">Segmentation</span>
+        <span class="ins-v">{% if found %}<span class="pill good">✓ Wound outlined</span> <small class="muted">{{ 'box-guided' if latest.method == 'opencv-roi' else 'automatic' }}{% if latest.confidence is not none %} · {{ (latest.confidence * 100)|round|int }}% confidence{% endif %}</small>{% else %}<span class="pill warning">{{ 'Needs correction' if latest.method|review_message else 'Not found' }}</span>{% endif %}</span></li>
+      <li><span class="ins-k">Measured area</span>
+        <span class="ins-v">{% if latest.measured %}<b>{{ latest.area_cm2|num(2) }} cm²</b> <small class="muted">confirmed scale</small>{% elif found %}<span class="muted">Physical measurement unavailable</span> <small class="muted">no confirmed ruler or sticker scale · outline found</small>{% else %}<span class="muted">Not available</span>{% endif %}</span></li>
+      <li><span class="ins-k">Image quality</span>
+        <span class="ins-v">{% if quality %}<span class="pill {{ {'good': 'good', 'warn': 'warning', 'poor': 'warning'}[quality.overall] }}">{{ quality.title }}</span>
+          <small class="muted">{% for c in quality.checks if c.key != 'visibility' %}{{ c.value }}{{ ' · ' if not loop.last }}{% endfor %}</small>
+          {% else %}<span class="muted">Not available</span>{% endif %}</span></li>
+      <li><span class="ins-k">AI review</span>
+        <span class="ins-v">{% if ai %}<span class="pill good">Completed</span> <small class="muted">{{ latest.ai_analyzed_at|datefmt if latest.ai_analyzed_at else '' }}</small>{% else %}<span class="pill neutral-pill">Not run</span>{% endif %}</span></li>
+    </ul>
+    {% if ai %}
+      <p class="ai-quote">{{ ai.patient_summary or ai.summary }}</p>
+      {% if ai.patient_tips %}<ul class="tips">{% for t in ai.patient_tips[:3] %}<li>{{ t }}</li>{% endfor %}</ul>{% endif %}
+      <div class="ai-foot">
+        <span class="small muted">AI output, not a diagnosis</span>
+        <a class="link-more" href="{{ url_for('portal.scan', scan_id=latest.id) }}">Full analysis{{ icon('arrow-right') }}</a>
+      </div>
+    {% elif not found %}
+      {{ empty_state('crosshair', 'No AI review for this photo', 'The wound wasn\'t found, so there is nothing to review. Upload a new photo and draw a box around the wound.', url_for('portal.upload', wound=wound.id), 'Upload photo', compact=True) }}
+    {% elif ai_enabled() %}
+      {{ empty_state('sparkles', 'No AI review yet', 'Get a plain-language summary of your latest photo.', url_for('portal.scan', scan_id=latest.id), 'Run analysis', compact=True) }}
+    {% else %}
+      {{ empty_state('sparkles', 'AI review is off', 'Measurements and progress tracking still work without it.', compact=True) }}
+    {% endif %}
+  </section>
+  <div class="col-stack">
+    {{ treatment_card() }}
+    {{ reminders_card() }}
+  </div>
+</div>
+
+{{ activity_card(wide=True) }}
+{% endif %}
+
+<dialog class="lightbox" id="lightbox" aria-label="Photo viewer">
+  <form method="dialog"><button class="lb-x" aria-label="Close">{{ icon('x') }}</button></form>
+  <img id="lightboxImg" alt="">
+  <p id="lightboxCap"></p>
+</dialog>
+{% endblock %}
+{% block scripts %}
+<script>
+  const pd = document.getElementById('progressData');
+  if (pd) WoundScan.areaChart(document.getElementById('areaChart'), JSON.parse(pd.textContent));
+  WoundScan.compare();
+  WoundScan.lightbox();
+</script>
+{% endblock %}

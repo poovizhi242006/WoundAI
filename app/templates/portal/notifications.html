@@ -1,0 +1,172 @@
+{% extends "portal/base.html" %}
+{% block title %}Notifications{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/notifications.css') }}">{% endblock %}
+{% block content %}
+{% from "_ui.html" import icon, toast_template %}
+{{ toast_template() }}
+{% macro csrf() %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endmacro %}
+{% set latest = cards[0].n.id if cards else 0 %}
+
+<div class="nc" id="nc" data-latest="{{ latest }}">
+
+{# ================================================================ header #}
+<header class="nc-hero">
+  <div class="nc-hero-art" aria-hidden="true">
+    <span class="nc-ring r1"></span><span class="nc-ring r2"></span>
+    <span class="nc-bell">{{ icon('bell') }}{% if c.unread %}<i>{{ c.unread if c.unread < 100 else '99+' }}</i>{% endif %}</span>
+  </div>
+  <div class="nc-hero-txt">
+    <p class="eyebrow">Account</p>
+    <h1>Notifications</h1>
+    <p class="nc-lead">Everything that happened in your WoundScan AI account in one place: care reminders, photo results, records you saved, reports and sign-ins.</p>
+  </div>
+  <div class="nc-hero-act">
+    <form method="post" action="{{ url_for('notif.read_all') }}" data-nc-readall>{{ csrf() }}
+      <button class="btn primary" data-need="unread"{{ ' disabled' if not c.unread }}>{{ icon('check-circle') }}Mark all as read</button></form>
+    <button type="button" class="btn" data-nc-clear data-need="read"{{ ' disabled' if not c.read }}>{{ icon('trash') }}Clear read</button>
+    <a class="btn ghost" href="{{ url_for('portal.settings') }}#notifications">{{ icon('sliders') }}Notification settings</a>
+  </div>
+</header>
+
+<p class="nc-new" id="ncNew" hidden role="status">{{ icon('bell') }}<span>New notifications have arrived.</span>
+  <a class="btn small" href="{{ url_for('portal.notifications') }}">Show them</a></p>
+
+{# ================================================================ summary #}
+<section class="nc-stats" aria-label="Notification summary">
+  {% for key, ic, label, value, note in [
+      ('all', 'bell', 'Total notifications', c.total, 'Saved in your account'),
+      ('unread', 'mail', 'Unread', c.unread, 'Waiting for you'),
+      ('read', 'check-circle', 'Read', c.read, 'Already opened or marked'),
+      ('important', 'alert', 'Important', c.important, 'Important or action required')] %}
+  <button type="button" class="nc-stat st-{{ key }}" data-filter="{{ key }}" aria-pressed="false">
+    <span class="nc-stat-ic" aria-hidden="true">{{ icon(ic) }}</span>
+    <span class="nc-stat-txt"><b data-count="{{ key }}">{{ value }}</b><span>{{ label }}</span><small>{{ note }}</small></span>
+  </button>
+  {% endfor %}
+</section>
+
+{# ================================================================ delivery (existing Settings) #}
+<section class="nc-delivery" aria-labelledby="ncDelT">
+  <h2 id="ncDelT" class="sr-only">How notifications reach you</h2>
+  <ul class="nc-dv" role="list">
+    <li class="{{ 'on' if delivery.in_app else 'off' }}">{{ icon('bell') }}<span><b>In-app alerts</b>
+      <small>{% if not delivery.in_app %}Reminder banners off{% elif delivery.snoozed_until %}Snoozed until {{ delivery.snoozed_until.strftime('%H:%M') }}{% else %}Reminder banners on{% endif %}</small></span></li>
+    <li class="{{ 'on' if delivery.browser else 'off' }}" data-nc-browser>{{ icon('monitor') }}<span><b>Browser notifications</b>
+      <small data-nc-browser-txt>{{ 'On while WoundScan AI is open' if delivery.browser else 'Off' }}</small></span></li>
+    <li class="{{ 'quiet' if delivery.quiet_now else 'on' if delivery.quiet_start and delivery.quiet_end else 'off' }}">{{ icon('moon') }}<span><b>Quiet hours</b>
+      <small>{% if delivery.quiet_start and delivery.quiet_end and delivery.quiet_start != delivery.quiet_end %}{{ delivery.quiet_start }}–{{ delivery.quiet_end }}{{ ' · active now' if delivery.quiet_now }}{% else %}Not set{% endif %}</small></span></li>
+    <li class="{{ 'on' if delivery.tz else 'off' }}">{{ icon('globe') }}<span><b>Timezone</b><small>{{ delivery.tz or 'Detected on your next visit' }}</small></span></li>
+  </ul>
+  <p class="nc-dv-note">{{ icon('info') }}<span>Care Reminders are added here when they become due, following your
+    <a href="{{ url_for('portal.settings') }}#notifications">notification settings</a>{% if delivery.kinds_off %} (alerts are off for {{ delivery.kinds_off|join(', ') }}){% endif %}.
+    Alerts appear only while WoundScan AI is open in a browser tab. No e-mail, SMS or phone push messages are sent.</span></p>
+</section>
+
+{# ================================================================ centre #}
+<section class="nc-center" aria-labelledby="ncListT">
+  <h2 id="ncListT" class="sr-only">Notification centre</h2>
+  {% if cards %}
+  <div class="nc-tools">
+    <label class="nc-search">{{ icon('search') }}<span class="sr-only">Search notifications</span>
+      <input type="search" id="ncSearch" placeholder="Search notifications" autocomplete="off" maxlength="80"></label>
+    <label class="nc-date">{{ icon('calendar') }}<span class="sr-only">Date</span>
+      <select id="ncDate">
+        <option value="">Any time</option><option value="today">Today</option><option value="7">Last 7 days</option>
+        <option value="30">Last 30 days</option><option value="custom">Choose dates…</option>
+      </select></label>
+    <span class="nc-range" id="ncRange" hidden>
+      <label><span>From</span><input type="date" id="ncFrom" max="{{ now.date().isoformat() }}"></label>
+      <label><span>To</span><input type="date" id="ncTo" max="{{ now.date().isoformat() }}"></label>
+    </span>
+  </div>
+  <div class="nc-filters" role="group" aria-label="Filter notifications">
+    <button type="button" class="nc-chip" data-filter="all" aria-pressed="true">All <i data-count="all">{{ c.total }}</i></button>
+    <button type="button" class="nc-chip" data-filter="unread" aria-pressed="false">Unread <i data-count="unread">{{ c.unread }}</i></button>
+    <button type="button" class="nc-chip" data-filter="read" aria-pressed="false">Read <i data-count="read">{{ c.read }}</i></button>
+    <span class="nc-sep" aria-hidden="true"></span>
+    {% for key, label in categories.items() %}
+    <button type="button" class="nc-chip cat-{{ key }}" data-filter="cat:{{ key }}" aria-pressed="false">{{ icon(cat_icons[key]) }}{{ label }} <i data-count="cat:{{ key }}">{{ by_cat.get(key, 0) }}</i></button>
+    {% endfor %}
+  </div>
+  {% endif %}
+  <p class="sr-only" id="ncLive" aria-live="polite"></p>
+
+  <div class="nc-list" id="ncList">
+    {% set ns = namespace(group='') %}
+    {% for x in cards %}{% set n = x.n %}
+    {% if x.group != ns.group %}{% set ns.group = x.group %}<h3 class="nc-day" data-day="{{ x.group }}">{{ x.group }}</h3>{% endif %}
+    <article class="nc-card cat-{{ n.category }} pri-{{ n.priority }}{{ ' is-unread' if not n.is_read }}" id="n-{{ n.id }}"
+             data-id="{{ n.id }}" data-cat="{{ n.category }}" data-read="{{ '1' if n.is_read else '0' }}" data-pri="{{ n.priority }}"
+             data-ts="{{ x.iso }}" data-group="{{ x.group }}" data-search="{{ x.search }}" aria-labelledby="n-{{ n.id }}-t">
+      <span class="nc-ic" aria-hidden="true">{{ icon(n.icon or cat_icons[n.category]) }}</span>
+      <div class="nc-main">
+        <div class="nc-top">
+          <h4 class="nc-title" id="n-{{ n.id }}-t"><span class="nc-dot" aria-hidden="true"></span>{{ n.title }}</h4>
+          <time datetime="{{ x.iso }}" title="{{ x.at.strftime('%d %b %Y, %H:%M') }}">{{ x.when }}</time>
+        </div>
+        {% if n.body %}<p class="nc-desc">{{ n.body }}</p>{% endif %}
+        <div class="nc-meta">
+          <span class="nc-cat">{{ icon(cat_icons[n.category]) }}{{ n.category_label }}</span>
+          {% if n.priority != 'normal' %}<span class="nc-pri pri-{{ n.priority }}">{{ icon('alert' if n.priority == 'important' else 'target') }}{{ n.priority_label }}</span>{% endif %}
+          {% if n.wound_label %}<span class="nc-wound">{{ icon('map-pin') }}{{ n.wound_label }}</span>{% endif %}
+          <span class="nc-state" data-state>{{ 'Read' if n.is_read else 'Unread' }}</span>
+        </div>
+      </div>
+      <div class="nc-act">
+        {% if n.action_url %}
+        <form method="post" action="{{ url_for('notif.open_', nid=n.id) }}">{{ csrf() }}
+          <button class="btn small primary nc-open">{{ n.action_label or 'Open' }}{{ icon('arrow-right') }}</button></form>
+        {% endif %}
+        <form method="post" action="{{ url_for('notif.mark_unread' if n.is_read else 'notif.mark_read', nid=n.id) }}" data-nc-toggle
+              data-read-url="{{ url_for('notif.mark_read', nid=n.id) }}" data-unread-url="{{ url_for('notif.mark_unread', nid=n.id) }}">{{ csrf() }}
+          <button class="nc-ib" aria-label="{{ 'Mark as unread' if n.is_read else 'Mark as read' }}: {{ n.title }}" title="{{ 'Mark as unread' if n.is_read else 'Mark as read' }}">
+            <span class="nc-i-read">{{ icon('check') }}</span><span class="nc-i-unread">{{ icon('mail') }}</span></button></form>
+        <form method="post" action="{{ url_for('notif.delete', nid=n.id) }}" data-nc-delete>{{ csrf() }}
+          <button class="nc-ib danger" aria-label="Delete notification: {{ n.title }}" title="Delete">{{ icon('trash') }}</button></form>
+      </div>
+    </article>
+    {% endfor %}
+  </div>
+
+  {% if not cards %}
+  <div class="nc-empty is-first">
+    <span class="nc-empty-art" aria-hidden="true">{{ icon('bell') }}</span>
+    <h3>No notifications yet</h3>
+    <p>When you upload a photo, save a record, generate a report or a care reminder becomes due, you'll see it here.</p>
+    <div class="nc-empty-act">
+      <a class="btn primary" href="{{ url_for('portal.upload') }}">{{ icon('camera') }}Upload a wound photo</a>
+      <a class="btn" href="{{ url_for('portal.reminders') }}">{{ icon('alarm') }}Set up a care reminder</a>
+    </div>
+  </div>
+  {% else %}
+  <div class="nc-empty" data-empty="caught" hidden>
+    <span class="nc-empty-art good" aria-hidden="true">{{ icon('check-circle') }}</span>
+    <h3>You're all caught up!</h3>
+    <p>There are no unread notifications. New ones will appear here.</p>
+    <div class="nc-empty-act"><button type="button" class="btn" data-filter="all">Show all notifications</button></div>
+  </div>
+  <div class="nc-empty" data-empty="none" hidden>
+    <span class="nc-empty-art" aria-hidden="true">{{ icon('search') }}</span>
+    <h3>No notifications match</h3>
+    <p>Try another search word, filter or date.</p>
+    <div class="nc-empty-act"><button type="button" class="btn" data-reset>Clear filters</button></div>
+  </div>
+  {% if cards|length >= limit %}<p class="nc-foot muted">Showing your {{ limit }} most recent notifications.</p>{% endif %}
+  {% endif %}
+</section>
+
+{# ================================================================ clear read: confirmation #}
+<dialog class="nc-dialog" id="ncConfirm" aria-labelledby="ncConfirmT" aria-describedby="ncConfirmD">
+  <form method="post" action="{{ url_for('notif.clear_read') }}" data-nc-clearform>{{ csrf() }}<input type="hidden" name="confirm" value="yes">
+    <span class="nc-dialog-ic" aria-hidden="true">{{ icon('trash') }}</span>
+    <h2 id="ncConfirmT">Clear read notifications?</h2>
+    <p id="ncConfirmD"><b data-count="read">{{ c.read }}</b> read notification(s) will be removed from this list. Unread notifications stay. Your records (photos, reminders, reports) are not changed.</p>
+    <div class="nc-dialog-act">
+      <button type="button" class="btn" data-close>Cancel</button>
+      <button class="btn danger">{{ icon('trash') }}Clear read</button>
+    </div>
+  </form>
+</dialog>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/notifications.js') }}"></script>{% endblock %}

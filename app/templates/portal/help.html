@@ -1,0 +1,298 @@
+{% extends "portal/base.html" %}
+{% block title %}Help & Support{% endblock %}
+{% block head %}<link rel="stylesheet" href="{{ url_for('static', filename='css/help.css') }}">{% endblock %}
+{% block content %}
+{% from "_ui.html" import icon, toast_template %}
+{{ toast_template() }}
+{% macro go_link(go, cls='hs-go') -%}
+{% if go %}<a class="{{ cls }}" href="{{ url_for(go[0]) }}{{ go[2] if go|length > 2 else '' }}">{{ go[1] }}{{ icon('arrow-right') }}</a>{% endif %}
+{%- endmacro %}
+{% macro status_badge(t) -%}
+<span class="hs-status s-{{ t.status }}">{{ icon({'submitted': 'mail', 'review': 'eye', 'waiting': 'info', 'resolved': 'check-circle', 'closed': 'archive'}[t.status]) }}{{ t.status_label }}</span>
+{%- endmacro %}
+
+<div class="hs" id="hs">
+
+{# ================================================================ welcome #}
+<section class="hs-hero" aria-labelledby="hsTitle">
+  <div class="hs-hero-main">
+    <p class="eyebrow">Help &amp; Support</p>
+    <h1 id="hsTitle">How can we help you?</h1>
+    <p class="hs-sub">Find guidance, explore WoundScan AI features and get help using your patient dashboard.</p>
+    <div class="hs-search" role="search">
+      {{ icon('search') }}
+      <label for="hsQ" class="sr-only">Search help</label>
+      <input id="hsQ" type="search" placeholder="Search for help, features or common questions..." autocomplete="off"
+             maxlength="100" aria-controls="hsResults" aria-describedby="hsQHint">
+      <kbd aria-hidden="true">/</kbd>
+    </div>
+    <p id="hsQHint" class="sr-only">Results appear below as you type. Press Escape to clear.</p>
+    <div class="hs-popular" aria-label="Popular searches"><span>Popular:</span>
+      {% for p in popular_searches %}<button type="button" class="hs-pq" data-q="{{ p }}">{{ p }}</button>{% endfor %}
+    </div>
+  </div>
+  <div class="hs-hero-side">
+    <button type="button" class="hs-quick q-ai" data-ask="">
+      <span class="hs-quick-ic" aria-hidden="true">{{ icon('sparkles') }}</span>
+      <span><b>Ask WoundScan AI</b><small>Instant answers about using the app</small></span>{{ icon('chevron-right') }}</button>
+    <a class="hs-quick q-contact" href="#contact">
+      <span class="hs-quick-ic" aria-hidden="true">{{ icon('mail') }}</span>
+      <span><b>Contact support</b><small>Send a request with a ticket ID</small></span>{{ icon('chevron-right') }}</a>
+    <a class="hs-quick q-req" href="#requests">
+      <span class="hs-quick-ic" aria-hidden="true">{{ icon('clipboard') }}</span>
+      <span><b>My support requests</b><small data-req-count>{{ tickets|length }} request{{ '' if tickets|length == 1 else 's' }}</small></span>{{ icon('chevron-right') }}</a>
+  </div>
+</section>
+
+{# ================================================================ search results #}
+<section class="hs-results" id="hsResults" hidden aria-labelledby="hsResT">
+  <div class="hs-results-head">
+    <h2 id="hsResT" aria-live="polite">Results</h2>
+    <button type="button" class="btn small ghost" data-clear-search>{{ icon('x') }}Clear search</button>
+  </div>
+  <ul class="hs-res-list" id="hsResList" role="list"></ul>
+  <div class="hs-res-empty" id="hsResEmpty" hidden>
+    <span class="hs-empty-ic" aria-hidden="true">{{ icon('search') }}</span>
+    <div><b>No help articles match your search.</b>
+      <p>Try a simpler word such as “photo”, “reminder” or “report”, ask WoundScan AI, or send us a support request.</p>
+      <div class="hs-row"><button type="button" class="btn small primary" data-ask-search>{{ icon('sparkles') }}Ask WoundScan AI</button>
+        <a class="btn small" href="#contact">{{ icon('mail') }}Contact support</a></div></div>
+  </div>
+</section>
+
+<nav class="hs-jump" aria-label="On this page">
+  <a href="#topics">{{ icon('layers') }}Help topics</a><a href="#guides">{{ icon('route') }}Step-by-step guides</a>
+  <a href="#faq">{{ icon('help') }}FAQs</a><a href="#ask">{{ icon('sparkles') }}Ask WoundScan AI</a>
+  <a href="#contact">{{ icon('mail') }}Contact support</a><a href="#requests">{{ icon('clipboard') }}My requests</a>
+</nav>
+
+{# ================================================================ categories #}
+<section class="hs-sec" id="topics" aria-labelledby="hsTopicsT">
+  <header class="hs-sec-head"><div><h2 id="hsTopicsT">Browse help topics</h2>
+    <p>Choose a topic to see its answers, or go straight to the page it is about.</p></div></header>
+  <ul class="hs-cats" role="list">
+    {% for c in categories %}
+    <li class="hs-cat k-{{ c.key }}">
+      <div class="hs-cat-top"><span class="hs-cat-ic" aria-hidden="true">{{ icon(c.icon) }}</span>
+        <span class="hs-cat-n">{{ faq_counts[c.key] }} answers</span></div>
+      <h3>{{ c.title }}</h3>
+      <p>{{ c.blurb }}</p>
+      <ul class="hs-cat-topics" role="list">{% for t in c.topics[:4] %}<li>{{ t }}</li>{% endfor %}
+        {% if c.topics|length > 4 %}<li class="more">+ {{ c.topics|length - 4 }} more</li>{% endif %}</ul>
+      <div class="hs-cat-act">
+        <button type="button" class="btn small" data-faq-show="{{ c.key }}" aria-label="Show answers about {{ c.title }}">{{ icon('help') }}View answers</button>
+        {{ go_link(c.go) }}
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+
+{# ================================================================ guides #}
+<section class="hs-sec" id="guides" aria-labelledby="hsGuidesT">
+  <header class="hs-sec-head"><div><h2 id="hsGuidesT">Step-by-step guides</h2>
+    <p>Short, simple walk-throughs of the most common tasks.</p></div></header>
+  <ul class="hs-guides" role="list">
+    {% for g in guides %}
+    <li class="hs-guide" data-search="{{ g.search }}" id="{{ g.id }}-card">
+      <span class="hs-guide-ic" aria-hidden="true">{{ icon(g.icon) }}</span>
+      <div class="hs-guide-txt">
+        <span class="hs-guide-cat">{{ cat_titles[g.cat] }} · {{ g.steps|length }} steps</span>
+        <h3>{{ g.title }}</h3>
+        <p>{{ g.lead }}</p>
+      </div>
+      <button type="button" class="btn small primary" data-guide="{{ g.id }}" data-title="{{ g.title }}" aria-haspopup="dialog">Open guide{{ icon('arrow-right') }}</button>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+
+{% for g in guides %}
+<dialog class="hs-dialog" id="{{ g.id }}" aria-labelledby="{{ g.id }}-t">
+  <div class="hs-dialog-in">
+    <header class="hs-dialog-head">
+      <span class="hs-guide-ic big" aria-hidden="true">{{ icon(g.icon) }}</span>
+      <div><span class="hs-guide-cat">{{ cat_titles[g.cat] }} · guide</span><h2 id="{{ g.id }}-t">{{ g.title }}</h2><p>{{ g.lead }}</p></div>
+      <button type="button" class="hs-x" data-close aria-label="Close guide">{{ icon('x') }}</button>
+    </header>
+    <ol class="hs-steps">
+      {% for title, text in g.steps %}
+      <li><span class="hs-step-n" aria-hidden="true">{{ loop.index }}</span><div><b>{{ title }}</b><p>{{ text }}</p></div></li>
+      {% endfor %}
+    </ol>
+    {% if g.tips %}<div class="hs-tips"><b>{{ icon('bulb') }}Helpful tips</b><ul>{% for t in g.tips %}<li>{{ t }}</li>{% endfor %}</ul></div>{% endif %}
+    <footer class="hs-dialog-foot">
+      <button type="button" class="btn" data-close>Close</button>
+      {% if g.go %}<a class="btn primary" href="{{ url_for(g.go[0]) }}{{ g.go[2] }}">{{ g.go[1] }}{{ icon('arrow-right') }}</a>{% endif %}
+    </footer>
+  </div>
+</dialog>
+{% endfor %}
+
+{# ================================================================ FAQ #}
+<section class="hs-sec" id="faq" aria-labelledby="hsFaqT">
+  <header class="hs-sec-head"><div><h2 id="hsFaqT">Frequently asked questions</h2>
+    <p>Answers are based on how WoundScan AI works today.</p></div></header>
+  <div class="hs-faq-wrap">
+    <aside class="hs-faq-side">
+      <div class="hs-faq-filters" role="group" aria-label="Show questions about">
+        <button type="button" data-faq-filter="popular" aria-pressed="true">{{ icon('sparkles') }}Popular questions</button>
+        <button type="button" data-faq-filter="all" aria-pressed="false">{{ icon('layers') }}All questions <i>{{ faqs|length }}</i></button>
+        {% for c in categories %}
+        <button type="button" data-faq-filter="{{ c.key }}" aria-pressed="false">{{ icon(c.icon) }}{{ c.title }} <i>{{ faq_counts[c.key] }}</i></button>
+        {% endfor %}
+      </div>
+      <div class="hs-recent" id="hsRecent" hidden>
+        <h3>{{ icon('history') }}Recently viewed</h3>
+        <ul id="hsRecentList" role="list"></ul>
+        <p class="hs-recent-note">Kept on this device only. <button type="button" class="hs-link" data-clear-recent>Clear</button></p>
+      </div>
+    </aside>
+    <div class="hs-faq-list">
+      <label class="hs-faq-search">{{ icon('search') }}<span class="sr-only">Search questions</span>
+        <input type="search" id="hsFaqQ" placeholder="Search questions" autocomplete="off" maxlength="80"></label>
+      <p class="hs-faq-count" id="hsFaqCount" aria-live="polite"></p>
+      {% for f in faqs %}
+      <div class="hs-faq" id="faq-{{ f.id }}" data-cat="{{ f.cat }}" data-popular="{{ '1' if f.popular else '0' }}" data-search="{{ f.search }}">
+        <h3><button type="button" aria-expanded="false" aria-controls="faq-{{ f.id }}-a" id="faq-{{ f.id }}-q">
+          <span class="hs-faq-cat">{{ cat_titles[f.cat] }}</span><span class="hs-faq-q">{{ f.q }}</span>
+          <span class="hs-chev" aria-hidden="true">{{ icon('chevron-right') }}</span></button></h3>
+        <div class="hs-faq-a" id="faq-{{ f.id }}-a" role="region" aria-labelledby="faq-{{ f.id }}-q" hidden>
+          {% for kind, val in f.blocks %}
+          {% if kind == 'ul' %}<ul>{% for li in val %}<li>{{ li }}</li>{% endfor %}</ul>{% else %}<p>{{ val }}</p>{% endif %}
+          {% endfor %}
+          {% if f.go %}{{ go_link(f.go) }}{% endif %}
+        </div>
+      </div>
+      {% endfor %}
+      <div class="hs-faq-empty" id="hsFaqEmpty" hidden>
+        <b>No questions match.</b> Try another word, or <button type="button" class="hs-link" data-ask-faq>ask WoundScan AI</button>.
+      </div>
+    </div>
+  </div>
+</section>
+
+{# ================================================================ Ask WoundScan AI #}
+<section class="hs-ask" id="ask" aria-labelledby="hsAskT">
+  <div class="hs-ask-main">
+    <span class="hs-ask-mark" aria-hidden="true">{{ icon('sparkles') }}</span>
+    <div>
+      <p class="eyebrow">AI-powered help</p>
+      <h2 id="hsAskT">Ask WoundScan AI</h2>
+      <p>The assistant can explain features and guide you step by step, in English, தமிழ், తెలుగు or ಕನ್ನಡ. Its answers are generated by AI, not written by a person.</p>
+      <div class="hs-prompts" aria-label="Example questions">
+        {% for p in ask_prompts %}<button type="button" class="hs-prompt" data-ask="{{ p }}">{{ p }}</button>{% endfor %}
+      </div>
+      <button type="button" class="btn primary" data-ask="">{{ icon('sparkles') }}Ask WoundScan AI</button>
+      {% if not ai_ready %}<p class="hs-note">{{ icon('info') }}The AI assistant isn't connected right now. You can still use the FAQs and guides, or send a support request.</p>{% endif %}
+    </div>
+  </div>
+  <ul class="hs-ask-rules" role="list">
+    <li class="ok">{{ icon('check-circle') }}<div><b>Using the app</b><p>Ask how to upload photos, read your graph, set reminders or download reports.</p></div></li>
+    <li class="info">{{ icon('heart-pulse') }}<div><b>Medical questions</b><p>General information only. It never diagnoses or changes treatment; your doctor or nurse decides your care.</p></div></li>
+    <li class="warn">{{ icon('users') }}<div><b>Needs a person</b><p>Account, sign-in, technical or data problems: <a href="#contact">send a support request</a>. The AI can't fix these.</p></div></li>
+  </ul>
+</section>
+
+{# ================================================================ contact support #}
+<section class="hs-sec" id="contact" aria-labelledby="hsContactT">
+  <header class="hs-sec-head"><div><h2 id="hsContactT">Contact support</h2>
+    <p>Tell us what went wrong. Your request is saved with a ticket ID you can follow below.</p></div></header>
+  <div class="hs-contact">
+    <form class="hs-form" id="hsForm" method="post" action="{{ url_for('support.create_ticket') }}" enctype="multipart/form-data" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="hs-form-err" id="hsFormErr" role="alert" hidden></div>
+      <div class="hs-grid2">
+        <div class="hs-field"><label for="hsName">Patient name</label>
+          <input id="hsName" value="{{ current_user.name }}" readonly aria-describedby="hsIdNote"></div>
+        <div class="hs-field"><label for="hsEmail">Registered email</label>
+          <input id="hsEmail" value="{{ current_user.email }}" readonly aria-describedby="hsIdNote"></div>
+      </div>
+      <p class="hs-help" id="hsIdNote">{{ icon('lock') }}Taken from your account, so support knows who you are.</p>
+      <div class="hs-field"><label for="hsCat">Issue category <span class="req" aria-hidden="true">*</span></label>
+        <select id="hsCat" name="category" required aria-required="true" aria-describedby="hsCatErr">
+          <option value="">Choose what the problem is about</option>
+          {% for k, v in support_categories.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}
+        </select>
+        <p class="hs-err" id="hsCatErr" data-err="category" hidden></p></div>
+      <div class="hs-field"><label for="hsSubject">Subject <span class="req" aria-hidden="true">*</span></label>
+        <input id="hsSubject" name="subject" required aria-required="true" minlength="{{ limits.subject[0] }}" maxlength="{{ limits.subject[1] }}"
+               placeholder="For example: My photo upload stops at the Analyse step" aria-describedby="hsSubjectErr hsSubjectCount">
+        <div class="hs-under"><p class="hs-err" id="hsSubjectErr" data-err="subject" hidden></p><span class="hs-count" id="hsSubjectCount" data-count-for="hsSubject">0 / {{ limits.subject[1] }}</span></div></div>
+      <div class="hs-field"><label for="hsDesc">Description <span class="req" aria-hidden="true">*</span></label>
+        <textarea id="hsDesc" name="description" rows="6" required aria-required="true" minlength="{{ limits.desc[0] }}" maxlength="{{ limits.desc[1] }}"
+                  placeholder="What were you trying to do, what happened, and on which page?" aria-describedby="hsDescErr hsDescCount hsDescHelp"></textarea>
+        <div class="hs-under"><p class="hs-err" id="hsDescErr" data-err="description" hidden></p><span class="hs-count" id="hsDescCount" data-count-for="hsDesc">0 / {{ limits.desc[1] }}</span></div>
+        <p class="hs-help" id="hsDescHelp">Please don't include passwords. For medical concerns contact your doctor or nurse.</p></div>
+      <div class="hs-field"><span class="hs-label" id="hsFileL">Attachment <small>(optional)</small></span>
+        <label class="hs-drop" for="hsFile">
+          {{ icon('image-plus') }}<span><b data-file-name>Add a screenshot or document</b><small>JPG, PNG or PDF, up to {{ limits.attach_mb }} MB</small></span>
+          <input id="hsFile" name="attachment" type="file" accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf" aria-labelledby="hsFileL" aria-describedby="hsFileErr">
+        </label>
+        <button type="button" class="hs-link" data-file-clear hidden>Remove attachment</button>
+        <p class="hs-err" id="hsFileErr" data-err="attachment" hidden></p></div>
+      <div class="hs-progress" id="hsProgress" hidden><span style="width:0%"></span></div>
+      <div class="hs-submit">
+        <button class="btn primary" id="hsSend">{{ icon('mail') }}<span>Submit request</span></button>
+        <p class="hs-help">{{ icon('shield') }}Only you and authorised WoundScan AI support staff can see this request.</p>
+      </div>
+    </form>
+
+    <div class="hs-success" id="hsSuccess" hidden tabindex="-1" role="status">
+      <span class="hs-success-ic" aria-hidden="true">{{ icon('check-circle') }}</span>
+      <h3>Your request was saved</h3>
+      <p>Ticket ID</p>
+      <b class="hs-ticket-id" data-ticket-id></b>
+      <p class="hs-help">You'll see any status change or message from the support team in this request and in Notifications.</p>
+      <div class="hs-row"><a class="btn primary" data-ticket-link href="#">View request{{ icon('arrow-right') }}</a>
+        <button type="button" class="btn" data-new-request>Send another request</button></div>
+    </div>
+
+    <aside class="hs-next">
+      <h3>What happens next</h3>
+      <ol>
+        <li><span>1</span><div><b>Saved with a ticket ID</b><p>Your request is stored in your account straight away.</p></div></li>
+        <li><span>2</span><div><b>Read by support staff</b><p>Only authorised WoundScan AI support staff can open it.</p></div></li>
+        <li><span>3</span><div><b>Updates appear here</b><p>Status changes and messages show in My support requests and in Notifications.</p></div></li>
+      </ol>
+      <p class="hs-honest">{{ icon('info') }}We can't promise a reply time. For urgent medical problems contact your doctor or nurse, or emergency services.</p>
+    </aside>
+  </div>
+</section>
+
+{# ================================================================ my requests #}
+<section class="hs-sec" id="requests" aria-labelledby="hsReqT">
+  <header class="hs-sec-head"><div><h2 id="hsReqT">My support requests</h2><p>Every request you've sent, with its current status.</p></div></header>
+  <div class="hs-req">
+    <table class="hs-table" id="hsTable"{{ ' hidden' if not tickets }}>
+      <thead><tr><th scope="col">Ticket ID</th><th scope="col">Subject</th><th scope="col">Category</th><th scope="col">Submitted</th>
+        <th scope="col">Status</th><th scope="col">Last updated</th><th scope="col"><span class="sr-only">Open</span></th></tr></thead>
+      <tbody id="hsRows">
+        {% for t in tickets %}
+        <tr>
+          <td data-l="Ticket ID"><b class="hs-ref">{{ t.ref }}</b></td>
+          <td data-l="Subject" class="hs-subj">{{ t.subject }}</td>
+          <td data-l="Category">{{ t.category_label }}</td>
+          <td data-l="Submitted">{{ t.created_at.strftime('%d %b %Y, %H:%M') }}</td>
+          <td data-l="Status">{{ status_badge(t) }}</td>
+          <td data-l="Last updated">{{ t.updated_at.strftime('%d %b %Y, %H:%M') }}</td>
+          <td><a class="btn small" href="{{ url_for('support.ticket', ref=t.ref) }}" aria-label="Open request {{ t.ref }}">Open{{ icon('arrow-right') }}</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    <div class="hs-req-empty" id="hsReqEmpty"{{ ' hidden' if tickets }}>
+      <span class="hs-empty-ic" aria-hidden="true">{{ icon('clipboard') }}</span>
+      <div><b>No support requests yet</b><p>When you send a request, it appears here with its ticket ID and status.</p></div>
+    </div>
+  </div>
+</section>
+
+<p class="hs-lang">{{ icon('globe') }}<span>Help content is available in English. The WoundScan AI assistant can answer in English, தமிழ் (Tamil), తెలుగు (Telugu) and ಕನ್ನಡ (Kannada).</span></p>
+
+<template id="hsStatusTpl">{{ status_badge({'status': 'submitted', 'status_label': 'Submitted'}) }}</template>
+<template id="hsArrow">{{ icon('arrow-right') }}</template>
+<template id="hsIcons"><span data-i="faq">{{ icon('help') }}</span><span data-i="guide">{{ icon('route') }}</span><span data-i="topic">{{ icon('layers') }}</span></template>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/help.js') }}"></script>{% endblock %}

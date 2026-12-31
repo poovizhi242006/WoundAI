@@ -1,0 +1,66 @@
+{# Per-photo menu (View / Download / Delete) and the shared delete confirmation dialog.
+   Usage: {% from "portal/_photo_menu.html" import photo_menu, delete_dialog %}
+          {{ photo_menu(scan, caption) }} next to each photo, {{ delete_dialog() }} once per page,
+          and WoundScan.photoMenus() in the page scripts. #}
+{% from "_ui.html" import icon %}
+
+{% macro photo_menu(p, caption, extra_note='') -%}
+<div class="ph-menu" data-ph-menu>
+  <button type="button" class="ph-menu-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Photo options for {{ caption }}">{{ icon('more-v') }}</button>
+  <div class="ph-menu-list" role="menu" hidden>
+    <button type="button" role="menuitem" data-lightbox="{{ url_for('main.scan_file', scan_id=p.id, kind='image') }}" data-caption="{{ caption }}">{{ icon('eye') }}View photo</button>
+    <a role="menuitem" href="{{ url_for('main.scan_file', scan_id=p.id, kind='image', download=1) }}" download>{{ icon('download') }}Download photo</a>
+    <button type="button" role="menuitem" class="danger" data-delete-photo="{{ url_for('portal.scan_delete', scan_id=p.id) }}"
+            data-caption="{{ caption }}" data-note="{{ extra_note }}">{{ icon('trash') }}Delete photo</button>
+  </div>
+</div>
+{%- endmacro %}
+
+{% macro delete_dialog() -%}
+<dialog class="ph-del" id="photoDelete" aria-labelledby="photoDeleteTitle" aria-describedby="photoDeleteMsg">
+  <form method="post" action="" id="photoDeleteForm">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <span class="ph-del-ic">{{ icon('trash') }}</span>
+    <h2 id="photoDeleteTitle">Delete Wound Photograph?</h2>
+    <p id="photoDeleteMsg">Are you sure you want to delete this photograph? Its associated analysis data may also be removed. This action cannot be undone.</p>
+    <p class="ph-del-which" data-which></p>
+    <p class="ph-del-note" data-note hidden></p>
+    <div class="ph-del-foot">
+      <button type="button" class="btn" data-cancel autofocus>Cancel</button>
+      <button type="submit" class="btn danger-solid" data-go>{{ icon('trash') }}Delete Photo</button>
+    </div>
+  </form>
+</dialog>
+{%- endmacro %}
+
+{# Wound record menu (My Wounds cards): View details / Upload photo / Delete wound. #}
+{% macro wound_menu(w, photos, treatments) -%}
+<div class="ph-menu" data-ph-menu>
+  <button type="button" class="ph-menu-btn" aria-haspopup="menu" aria-expanded="false" aria-label="Options for {{ w.label }}">{{ icon('more-v') }}</button>
+  <div class="ph-menu-list" role="menu" hidden>
+    <a role="menuitem" href="{{ url_for('portal.wound_detail', wound_id=w.id) }}">{{ icon('eye') }}View details</a>
+    <a role="menuitem" href="{{ url_for('portal.upload', wound=w.id) }}">{{ icon('upload') }}Upload photo</a>
+    <button type="button" role="menuitem" class="danger" data-delete-wound="{{ url_for('portal.wound_delete', wound_id=w.id) }}"
+            data-caption="{{ 'W-%04d'|format(w.id) }} · {{ w.label }}"
+            data-note="{% if photos or treatments %}This also deletes {{ photos }} photo{{ 's' if photos != 1 }}{% if treatments %} and {{ treatments }} treatment entr{{ 'ies' if treatments != 1 else 'y' }}{% endif %}, with their measurements and analysis.{% endif %}">{{ icon('trash') }}Delete wound</button>
+  </div>
+</div>
+{%- endmacro %}
+
+{% macro wound_delete_dialog() -%}
+<dialog class="ph-del" id="woundDelete" aria-labelledby="woundDeleteTitle" aria-describedby="woundDeleteMsg">
+  <form method="post" action="" id="woundDeleteForm">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <span class="ph-del-ic">{{ icon('trash') }}</span>
+    <h2 id="woundDeleteTitle">Delete Wound Record?</h2>
+    <p id="woundDeleteMsg">Are you sure you want to delete this wound record? Its photographs, measurements, analysis and treatment entries will be removed. This action cannot be undone.</p>
+    <p class="ph-del-which" data-which></p>
+    <p class="ph-del-note" data-note hidden></p>
+    <p class="ph-del-alt">If the wound has healed, you can <b>close the record</b> from its details page instead. That keeps its history.</p>
+    <div class="ph-del-foot">
+      <button type="button" class="btn" data-cancel autofocus>Cancel</button>
+      <button type="submit" class="btn danger-solid" data-go>{{ icon('trash') }}Delete Wound</button>
+    </div>
+  </form>
+</dialog>
+{%- endmacro %}
