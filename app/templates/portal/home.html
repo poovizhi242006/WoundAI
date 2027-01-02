@@ -137,10 +137,6 @@
     </div>
   </div>
 </section>
-<div class="banner info signed-note">
-  <span class="banner-ic" aria-hidden="true">{{ icon('info') }}</span>
-  <div>Signed in as <b>{{ current_user.email }}</b>. Records belong to the account that created them. If you registered a wound with a different Google account, sign out and sign in with that account.</div>
-</div>
 {{ activity_card(wide=True) }}
 
 {% elif not latest %}
@@ -163,10 +159,6 @@
     </div>
   </div>
 </section>
-<div class="banner info signed-note">
-  <span class="banner-ic" aria-hidden="true">{{ icon('info') }}</span>
-  <div>Signed in as <b>{{ current_user.email }}</b>. Records belong to the account that created them. If you registered a wound with a different Google account, sign out and sign in with that account.</div>
-</div>
 <div class="p-grid even">
   {{ treatment_card() }}
   {{ reminders_card() }}
