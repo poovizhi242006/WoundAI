@@ -22,6 +22,7 @@ def create_app(config_object="config.Config", **overrides):
     login_manager.init_app(app)
     login_manager.login_view = "auth.login"
     login_manager.login_message_category = "info"
+    login_manager.login_message = None   # no "Please log in" pop-up: the sign-in page already says what to do
 
     from .auth import bp as auth_bp
     from .chat import bp as chat_bp
