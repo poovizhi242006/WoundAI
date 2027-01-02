@@ -21,7 +21,7 @@
   <span class="ws-intro-skip">Tap to skip</span>
 </div>
 <style>
-.ws-intro { position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; cursor: pointer;
+.ws-intro { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; margin: 0; z-index: 9999; display: grid; place-items: center; cursor: pointer;
   background: radial-gradient(120% 90% at 50% 38%, #FFF8F2 0%, #FFEDE4 48%, #FFD0BA 100%);
   transition: opacity .55s ease, transform .55s ease, filter .55s ease; }
 [data-theme="dark"] .ws-intro { background: radial-gradient(120% 90% at 50% 38%, #3A2A23 0%, #2A201C 55%, #1C1614 100%); }
@@ -69,6 +69,7 @@
     if (sessionStorage.getItem("wsIntroSeen")) { el.remove(); return; }
     sessionStorage.setItem("wsIntroSeen", "1");
   } catch (e) { /* storage blocked: just play it */ }
+  document.body.appendChild(el);   // lift it out of the page layout so it always covers the full window
   document.documentElement.style.overflow = "hidden";   // no scrollbar behind the intro
   var reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
   var finished = false;
