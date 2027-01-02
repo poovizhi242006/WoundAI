@@ -3,6 +3,7 @@
 {% block body_class %}auth{% endblock %}
 {% block backdrop %}{% include "_scaffold_bg.html" %}{% endblock %}
 {% block content %}
+{% include "_intro.html" %}
 <div class="auth-card card">
   {% from "_ui.html" import logo %}
   <div class="auth-logo">{{ logo(48) }}</div>

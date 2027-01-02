@@ -1,0 +1,84 @@
+{# Animated brand intro shown before the sign-in page: once per browser tab session, about 3 seconds.
+   Story of the mark: a lens ring closes (Snap), the pulse line draws (Track), a spark appears (Heal).
+   Click, tap or any key skips it. Reduced-motion users get a short, still fade. #}
+<div id="wsIntro" class="ws-intro" aria-hidden="true">
+  <div class="ws-intro-stage">
+    <span class="ws-intro-ripple"></span><span class="ws-intro-ripple r2"></span>
+    <svg class="ws-intro-mark" viewBox="0 0 120 120">
+      <defs>
+        <linearGradient id="wsIntroGrad" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stop-color="#C96B45"/><stop offset="1" stop-color="#FBA17E"/>
+        </linearGradient>
+      </defs>
+      <rect class="tile" x="8" y="8" width="104" height="104" rx="30" fill="url(#wsIntroGrad)"/>
+      <circle class="lens" cx="60" cy="60" r="38"/>
+      <path class="pulse" d="M31.9 61.9h12l7.5-17.25 12.75 33.75 8.25-16.5h15.75"/>
+      <path class="spark" d="M92 46l2 5 5 2-5 2-2 5-2-5-5-2 5-2z"/>
+    </svg>
+    <div class="ws-intro-word">WoundScan <b>AI</b></div>
+    <div class="ws-intro-tag"><span>Snap</span><i>·</i><span>Track</span><i>·</i><span>Heal</span></div>
+  </div>
+  <span class="ws-intro-skip">Tap to skip</span>
+</div>
+<style>
+.ws-intro { position: fixed; inset: 0; z-index: 9999; display: grid; place-items: center; cursor: pointer;
+  background: radial-gradient(120% 90% at 50% 38%, #FFF8F2 0%, #FFEDE4 48%, #FFD0BA 100%);
+  transition: opacity .55s ease, transform .55s ease, filter .55s ease; }
+[data-theme="dark"] .ws-intro { background: radial-gradient(120% 90% at 50% 38%, #3A2A23 0%, #2A201C 55%, #1C1614 100%); }
+.ws-intro.out { opacity: 0; transform: scale(1.04); filter: blur(4px); pointer-events: none; }
+.ws-intro-stage { position: relative; display: flex; flex-direction: column; align-items: center; }
+.ws-intro-mark { width: 132px; height: 132px; overflow: visible; filter: drop-shadow(0 18px 30px rgba(201,107,69,.45)); }
+.ws-intro-mark .tile { transform-origin: 60px 60px; animation: wsiPop .7s cubic-bezier(.2,1.4,.4,1) both; }
+.ws-intro-mark .lens { fill: none; stroke: #FFFFFF; stroke-width: 2.4; opacity: .5; stroke-dasharray: 239; stroke-dashoffset: 239;
+  transform: rotate(-90deg); transform-origin: 60px 60px; animation: wsiDraw .6s .45s ease-out forwards, wsiShut .35s 1.05s ease-in forwards; }
+.ws-intro-mark .pulse { fill: none; stroke: #FFFFFF; stroke-width: 6; stroke-linecap: round; stroke-linejoin: round;
+  stroke-dasharray: 130; stroke-dashoffset: 130; animation: wsiDraw .8s 1.05s cubic-bezier(.6,0,.3,1) forwards; }
+.ws-intro-mark .spark { fill: #FFFFFF; opacity: 0; transform-origin: 92px 53px; animation: wsiSpark .55s 1.8s ease-out forwards; }
+.ws-intro-ripple { position: absolute; top: 66px; left: 50%; width: 132px; height: 132px; margin: -66px 0 0 -66px; border-radius: 36%;
+  border: 2px solid #FBA17E; opacity: 0; animation: wsiRipple 1.4s 1.05s ease-out forwards; }
+.ws-intro-ripple.r2 { animation-delay: 1.35s; }
+.ws-intro-word { margin-top: 26px; font: 700 2.1rem/1.1 var(--font, system-ui, sans-serif); letter-spacing: -.02em; color: #49352F;
+  opacity: 0; animation: wsiRise .6s 1.55s ease-out forwards; }
+[data-theme="dark"] .ws-intro-word { color: #F4EDE5; }
+.ws-intro-word b { background: linear-gradient(135deg, #C96B45, #FBA17E); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.ws-intro-tag { margin-top: 10px; display: flex; gap: 10px; font: 600 .95rem/1 var(--font, system-ui, sans-serif); letter-spacing: .18em;
+  text-transform: uppercase; color: #A14E2C; }
+[data-theme="dark"] .ws-intro-tag { color: #FFB28F; }
+.ws-intro-tag span, .ws-intro-tag i { opacity: 0; font-style: normal; animation: wsiRise .45s ease-out forwards; }
+.ws-intro-tag span:nth-child(1) { animation-delay: 1.85s; } .ws-intro-tag i:nth-child(2) { animation-delay: 2s; }
+.ws-intro-tag span:nth-child(3) { animation-delay: 2.05s; } .ws-intro-tag i:nth-child(4) { animation-delay: 2.2s; }
+.ws-intro-tag span:nth-child(5) { animation-delay: 2.25s; }
+.ws-intro-skip { position: absolute; bottom: 28px; font: 500 .8rem var(--font, system-ui, sans-serif); color: #7B665A; opacity: 0;
+  animation: wsiRise .4s .9s ease-out forwards; }
+@keyframes wsiPop { from { transform: scale(.4) rotate(-12deg); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes wsiDraw { to { stroke-dashoffset: 0; } }
+@keyframes wsiShut { to { opacity: 0; transform: rotate(-90deg) scale(.82); } }
+@keyframes wsiSpark { 0% { opacity: 0; transform: scale(0) rotate(0); } 60% { opacity: 1; transform: scale(1.35) rotate(45deg); } 100% { opacity: 1; transform: scale(1) rotate(90deg); } }
+@keyframes wsiRipple { 0% { opacity: .55; transform: scale(1); } 100% { opacity: 0; transform: scale(1.9); } }
+@keyframes wsiRise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) {
+  .ws-intro *, .ws-intro *::before { animation-duration: 1ms !important; animation-delay: 0s !important; }
+  .ws-intro-ripple { display: none; }
+}
+</style>
+<script>
+(function () {
+  var el = document.getElementById("wsIntro");
+  if (!el) return;
+  try {
+    if (sessionStorage.getItem("wsIntroSeen")) { el.remove(); return; }
+    sessionStorage.setItem("wsIntroSeen", "1");
+  } catch (e) { /* storage blocked: just play it */ }
+  document.documentElement.style.overflow = "hidden";   // no scrollbar behind the intro
+  var reduce = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var finished = false;
+  function done() {
+    if (finished) return; finished = true;
+    el.classList.add("out");
+    setTimeout(function () { el.remove(); document.documentElement.style.overflow = ""; var f = document.querySelector(".auth-card input[autofocus]"); if (f) f.focus(); }, 560);
+  }
+  setTimeout(done, reduce ? 900 : 3100);
+  el.addEventListener("click", done);
+  document.addEventListener("keydown", done, { once: true });
+})();
+</script>
