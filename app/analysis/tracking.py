@@ -145,6 +145,7 @@ def register(prev_bgr, cur_bgr):
         return info, None
     src = np.float32([k1[m.queryIdx].pt for m in good]) / s1
     dst = np.float32([k2[m.trainIdx].pt for m in good]) / s2
+    cv2.setRNGSeed(20261)  # RANSAC samples randomly: seed it so the same pair always gives the same answer
     H, inl = cv2.findHomography(src, dst, cv2.RANSAC, 4.0 / s2)
     n_in = int(inl.sum()) if inl is not None else 0
     info["inliers"] = n_in

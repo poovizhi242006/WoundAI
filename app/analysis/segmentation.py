@@ -19,6 +19,7 @@ import cv2
 import numpy as np
 
 log = logging.getLogger(__name__)
+RNG_SEED = 20261  # OpenCV random steps (k-means, GrabCut) are seeded so an analysis is repeatable
 WORK_SIZE = 768  # longest side used for the classical pipeline
 RESAMPLE_MIN_OVERLAP = 0.5  # share of the re-scored seed that must lie in the first candidate's neighbourhood
 WOUND_Z = 2.5  # robust z-score above the patient's own skin that counts as clearly wound-like
@@ -57,6 +58,11 @@ REVIEW_REASONS = {
     "box-dependent": "The outline changed substantially when the box was drawn slightly differently, so the "
                      "wound edge is not reliable.",
 }
+SOFT_EDGE_TIGHTEN = True        # try the wound bed when an outline is refused only for a soft edge
+TIGHTEN_Z = (WOUND_Z, 3.5, 5.0, 7.0)  # increasingly strict "clearly wound-like" levels tried in turn
+TIGHTEN_MIN_KEEP = 0.2          # the tightened outline must keep at least this share: no specks
+TIGHTEN_CRISP = 1.2             # edge sharpness clearly above MIN_EDGE_SHARPNESS: the outline sits on a crisp edge
+TIGHTEN_MIN_FIRST = 0.6         # only a mildly soft first outline is tightened; a blurred photo scores far lower
 MIN_WOUND_COVERAGE = 0.5  # share of an outline that must be clearly wound-like against the patient's own skin
 NEAR_BLACK_L = 40  # 8-bit Lab L: below this a pixel is treated as background/deep shadow, never wound or skin
 
@@ -141,6 +147,7 @@ def adaptive_skin(bgr):
         return fixed
     rng = np.random.default_rng(0)
     pts = bright[rng.choice(len(bright), min(len(bright), 6000), replace=False)]
+    cv2.setRNGSeed(RNG_SEED)  # same photo -> same result, every time
     _, lbl, centers = cv2.kmeans(pts, 3, None, (cv2.TERM_CRITERIA_EPS + cv2.TERM_CRITERIA_MAX_ITER, 30, 0.5),
                                  3, cv2.KMEANS_PP_CENTERS)
     counts = np.bincount(lbl.ravel(), minlength=3)
@@ -163,10 +170,10 @@ def _wound_tissue_pixels(bgr):
     return red | yellow
 
 
-def _wound_core(dist, mask, h, w):
-    """The clearly wound-like part (robust z >= WOUND_Z) of an outline that took in too much skin: its main
+def _wound_core(dist, mask, h, w, z=WOUND_Z):
+    """The clearly wound-like part (robust z >= z) of an outline that took in too much skin: its main
     component, with small gaps bridged and holes filled. None if too little of the outline is clearly wound-like."""
-    clear = ((dist >= WOUND_Z) & (mask > 0)).astype(np.uint8) * 255
+    clear = ((dist >= z) & (mask > 0)).astype(np.uint8) * 255
     clear = cv2.morphologyEx(clear, cv2.MORPH_OPEN, np.ones((3, 3), np.uint8))
     if np.count_nonzero(clear) < max(0.002 * h * w, 0.12 * np.count_nonzero(mask)):
         return None
@@ -241,6 +248,7 @@ def _dark_region_segment(small, blur, body):
     gc[cv2.erode(seed, np.ones((5, 5), np.uint8), iterations=2) > 0] = cv2.GC_FGD
     gc[~body] = cv2.GC_BGD
     try:
+        cv2.setRNGSeed(RNG_SEED)  # GrabCut seeds its colour models randomly: fix it
         cv2.grabCut(small, gc, None, np.zeros((1, 65)), np.zeros((1, 65)), 5, cv2.GC_INIT_WITH_MASK)
         m = np.where((gc == cv2.GC_FGD) | (gc == cv2.GC_PR_FGD), 255, 0).astype(np.uint8)
     except cv2.error:
@@ -756,6 +764,7 @@ def classical_segment(bgr, roi=None, detailed=False):
         bgd, fgd = np.zeros((1, 65), np.float64), np.zeros((1, 65), np.float64)
         if not ((gc == cv2.GC_FGD) | (gc == cv2.GC_PR_FGD)).any() or not ((gc == cv2.GC_BGD) | (gc == cv2.GC_PR_BGD)).any():
             raise cv2.error("nothing to separate")
+        cv2.setRNGSeed(RNG_SEED)  # GrabCut seeds its colour models randomly: fix it
         cv2.grabCut(small, gc, None, bgd, fgd, 5, cv2.GC_INIT_WITH_MASK)
         raw = np.where((gc == cv2.GC_FGD) | (gc == cv2.GC_PR_FGD), 255, 0).astype(np.uint8)
     except cv2.error as exc:
@@ -817,6 +826,35 @@ def classical_segment(bgr, roi=None, detailed=False):
             # is not clearly wound-like, but against the skin right around it the whole outline clearly is.
             log.info("Outline kept: it stands out clearly from the skin right around it")
             reason = None
+    if (reason == "blurry-edge" and SOFT_EDGE_TIGHTEN and mask_small.any()
+            and edge_sharpness(blur, mask_small) >= TIGHTEN_MIN_FIRST):
+        # A soft outline edge usually means the outline also took in the reddened, inflamed skin around the
+        # wound, whose colour fades gradually into normal skin; the wound bed itself has a crisp edge. Tighten
+        # to the clearly wound-like core at increasing strictness and keep the first one that passes every
+        # check on its own (edge sharpness included), so a genuinely blurred photo is still refused.
+        ring = (cv2.dilate(mask_small, np.ones((15, 15), np.uint8), iterations=2) > 0) & (mask_small == 0) & on_body
+        outside = dist[ring].mean() if ring.any() else dist[on_body].mean()
+        # Take the loosest passing level whose edge is clearly crisp (the wound bed's own edge); stricter levels
+        # only cut into the textured wound bed. A level that merely scrapes past the blur limit is not enough:
+        # inside a truly blurred photo every contour is soft, so nothing clearly crisp exists and it stays refused.
+        passing = []
+        for z in TIGHTEN_Z:
+            core_t = _wound_core(dist, mask_small, h, w, z)
+            if core_t is None or np.count_nonzero(core_t) < TIGHTEN_MIN_KEEP * np.count_nonzero(mask_small):
+                continue
+            inside = dist[core_t > 0].mean()
+            conf_t = float(np.clip((inside - outside) / (inside + 1e-6), 0, 1))
+            if (validate(core_t, core_t, check_body, conf_t, sroi, blur) is None
+                    and np.count_nonzero(dist[core_t > 0] >= WOUND_Z) >= MIN_WOUND_COVERAGE * np.count_nonzero(core_t)):
+                if edge_sharpness(blur, core_t) >= TIGHTEN_CRISP:
+                    passing.append((z, core_t, conf_t))
+                    break
+        if passing:
+            z, core_t, conf_t = passing[0]
+            log.info("Soft-edged outline tightened to the wound bed (%d -> %d px, z >= %.1f)",
+                     np.count_nonzero(mask_small), np.count_nonzero(core_t), z)
+            mask_small, conf, reason = core_t, conf_t, None
+            narrowed = True
     if not sroi and (reason in ("low-confidence", "mostly-skin") or narrowed):
         # The colour score found no trustworthy edge, or only part of one (a narrowed core). Try the darkness
         # path; it must pass the same checks. In place of a narrowed core it is used only when it contains that
